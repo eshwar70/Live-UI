@@ -5,8 +5,8 @@ Runs all 5 bots concurrently in live paper trading mode:
 1. Winner 51 (Chennai_WideRunner_32 [g] Champion)
 2. 51.1 (Uncapped Profit & Unrestricted Trades Variant)
 3. Chad 25 (Chandelier 4L F14k L2500 T70%)
-4. Chandler Runner (Chandelier Runner Tgt50% Lock Rs2200)
-5. Live Trading Bot (Gravitas Daily & Weekly Profit Preservation Shield)
+4. Live Trading Bot (Gravitas Daily & Weekly Profit Preservation Shield)
+5. Champion Omega
 """
 from __future__ import annotations
 
@@ -940,31 +940,7 @@ class BotEngineHub:
             "chad_25", "Chad 25", "Chandelier Compounding 4L", cfg_chad25, self.initial_wallet, auto_start=False
         )
 
-        # 4. Chandler Runner
-        cfg_chandler = {
-            "capital_floor": 30000.0,
-            "daily_profit_lock": 2200.0,
-            "daily_loss_limit": 4000.0,
-            "max_trades_day": 4,
-            "max_lots": 2,
-            "target_delta": 0.60,
-            "stop_fraction": 0.10,
-            "target_fraction": 0.50,
-            "trail_fraction": 0.055,
-            "trail_activation": 0.13,
-            "step_trail_levels": [
-                [0.085, 0.038],
-                [0.15, 0.095],
-                [0.23, 0.165],
-                [0.32, 0.250],
-                [0.42, 0.340],
-            ],
-        }
-        self.bots["chandler_runer"] = SingleBot(
-            "chandler_runer", "Chandler Runner", "Chandelier Wide-Target", cfg_chandler, self.initial_wallet, auto_start=False
-        )
-
-        # 5. Live Trading Bot (Gravitas Shield)
+        # 4 → 5. Live Trading Bot (Gravitas Shield)
         cfg_live_bot = {
             "capital_floor": 50000.0,
             "daily_profit_lock": 2500.0,

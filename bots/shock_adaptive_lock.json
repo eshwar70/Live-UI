@@ -1,0 +1,26 @@
+{
+  "bot_id": "shock_adaptive_lock",
+  "name": "Shock Adaptive Lock",
+  "family": "Shock Bots – Adaptive Lock",
+  "enabled": true,
+  "cfg": {
+    "capital_floor": 15000.0,
+    "daily_profit_lock": 3000.0,
+    "daily_loss_limit": 3500.0,
+    "max_trades_day": 5,
+    "max_lots": 2,
+    "target_delta": 0.55,
+    "stop_fraction": 0.09,
+    "target_fraction": 0.38,
+    "trail_activation": 0.12,
+    "trail_fraction": 0.045,
+    "breakeven_activation_fraction": 0.07,
+    "breakeven_lock_fraction": 0.03,
+    "step_trail_levels": [
+      [0.09, 0.04],
+      [0.16, 0.10],
+      [0.24, 0.17]
+    ]
+  },
+  "module_path": "shock_bots.adaptive.ShockAdaptive"
+}
