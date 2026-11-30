@@ -1738,7 +1738,8 @@ class BotEngineHub:
                     prev_trade_ids[bot.bot_id] = bot.current_trade["trade_id"] if bot.current_trade else None
                     bot_ctx = ctx
                     if bot.bot_id == MIXED_BOT_ID:
-                        bot_ctx = {**ctx, "completed_bars": market_snapshot.get("completed_bars", ())}
+                        bot_ctx = {**ctx, "completed_bars": market_snapshot.get("completed_bars", ()),
+                                   "feed_error": market_snapshot.get("feed_error")}
                     done_ev, changed_box = bot.dispatch_tick(bot_ctx)
                     dispatched.append((bot, done_ev, changed_box))
 

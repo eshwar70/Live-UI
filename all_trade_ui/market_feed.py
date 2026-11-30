@@ -47,6 +47,8 @@ class MarketFeed:
         self.last_updated: str = ""
         self.is_market_open: bool = False
         self.feed_source: str = "REST"
+        self._auth_rejected = False
+        self._connection_error = False
         self.enable_ws: bool = enable_ws
         self.on_update: Optional[Callable[[], None]] = on_update
         self.on_replay_candle: Optional[Callable[[dict], None]] = on_replay_candle
@@ -78,6 +80,7 @@ class MarketFeed:
         self._required_open_options: Set[Tuple[int, str]] = set()
         self.live_data_enabled: bool = bool(auto_connect)
         self._bootstrapped: bool = False
+        self._next_bootstrap_check: float = 0.0
         self._last_saved_market_status: str = "OFFLINE"
 
         # Simulation / Time-Lapse Date-range Replay state
@@ -119,7 +122,7 @@ class MarketFeed:
 
     def _is_live_access_allowed(self) -> bool:
         """Return True only when not replaying and at least one bot is powered ON."""
-        if self.simulation_mode:
+        if self.simulation_mode or not UPSTOX_ACCESS_TOKEN or self._auth_rejected:
             return False
         if self._consumers_configured and self._active_consumers_count <= 0:
             return False
@@ -127,13 +130,24 @@ class MarketFeed:
 
     def _ensure_live_bootstrap(self):
         """Bootstrap expiry, historical 1m candles, and initial option chain once needed."""
-        if self._bootstrapped:
-            return
+        with self._lock:
+            now = time.monotonic()
+            if self._bootstrapped or not self._is_live_access_allowed() or now < self._next_bootstrap_check:
+                return
+            self._next_bootstrap_check = now + 15
         self.refresh_active_expiry()
+        if not self.key_to_option or not self._is_live_access_allowed():
+            return
         self.init_historical_data()
         self.poll_market_quotes(force_status=True)
         self.poll_option_chain()
         self._bootstrapped = True
+
+    def _check_market_response(self, response):
+        if response.status_code in (401, 403):
+            self._auth_rejected = True
+        elif 200 <= response.status_code < 300:
+            self._connection_error = False
 
     def configure_active_consumers(self, reqs: dict):
         """Gate Upstox WS/REST data usage strictly by currently ON bots."""
@@ -285,6 +299,8 @@ class MarketFeed:
 
     def refresh_active_expiry(self):
         """Fetch real active Nifty 50 front-week expiry & contracts from Upstox."""
+        if not self._is_live_access_allowed():
+            return
         today_dt = datetime.now(IST).date()
         today_s = today_dt.isoformat()
         if self._last_expiry_refresh == today_s and self.active_expiry and self._contracts:
@@ -295,6 +311,7 @@ class MarketFeed:
                 params={"instrument_key": NIFTY_INSTRUMENT_KEY},
                 timeout=6,
             )
+            self._check_market_response(r)
             if r.status_code == 200:
                 contracts = r.json().get("data", [])
                 expiries = sorted({c["expiry"] for c in contracts if c.get("expiry", "") >= today_s})
@@ -315,6 +332,9 @@ class MarketFeed:
                         self._last_expiry_refresh = today_s
                     logger.info("Active Upstox Nifty Expiry resolved: %s (%s, %dd, %d contracts)", self.active_expiry, self.expiry_label, self.expiry_dte, len(k2o))
                     return
+        except requests.RequestException as e:
+            self._connection_error = True
+            logger.warning("Could not reach Upstox option contracts: %s", type(e).__name__)
         except Exception as e:
             logger.warning("Failed to fetch Upstox expiry contracts: %s", e)
 
@@ -672,6 +692,7 @@ class MarketFeed:
                     updated_any = True
 
             if updated_any:
+                self._connection_error = False
                 ts_dt = datetime.fromtimestamp(max_ts_ms / 1000.0, IST) if max_ts_ms > 0 else now_dt
                 today_str = now_dt.strftime("%Y-%m-%d")
                 minute_key = ts_dt.strftime("%Y-%m-%dT%H:%M")
@@ -697,6 +718,13 @@ class MarketFeed:
         self._ws_needs_rebuild = False
         logger.info("WS V3 stream opened")
 
+    def _on_ws_error(self, error):
+        if getattr(error, "status_code", None) in (401, 403):
+            self._auth_rejected = True
+        if isinstance(error, OSError):
+            self._connection_error = True
+        logger.warning("Upstox WebSocket error: %s", type(error).__name__)
+
     def _on_ws_close(self, *args):
         self._ws_closed = True
         logger.info("WS V3 closed (%s)", args[0] if args else "eof")
@@ -709,6 +737,8 @@ class MarketFeed:
     def _start_websocket(self):
         """Connect Upstox WebSocket V3 streamer only when ON bots require live data."""
         if not self.enable_ws or not self._is_live_access_allowed() or self._ws_connecting or self._ws_streamer is not None:
+            return
+        if not self.key_to_option:
             return
         center = self.spot if self.spot > 0 else 25750.0
         keys = self._get_subscription_keys(center)
@@ -724,7 +754,7 @@ class MarketFeed:
             streamer.auto_reconnect(True, interval=1, retry_count=5)
             streamer.on("open", self._on_ws_open)
             streamer.on("message", self._handle_ws_message)
-            streamer.on("error", lambda err: logger.warning("WS V3 error: %s", err))
+            streamer.on("error", self._on_ws_error)
             streamer.on("close", self._on_ws_close)
             streamer.on("autoReconnectStopped", self._on_ws_auto_reconnect_stopped)
             self._ws_streamer = streamer
@@ -734,7 +764,7 @@ class MarketFeed:
             self._ws_needs_rebuild = False
             self._last_ws_msg_mono = time.monotonic()
             streamer.connect()
-            logger.info("Connected Upstox WebSocket V3 stream (%d keys around spot %.1f)", len(keys), center)
+            logger.info("Starting Upstox WebSocket V3 stream (%d keys around spot %.1f)", len(keys), center)
         except Exception as e:
             logger.warning("Failed to start WebSocket V3, falling back to pooled REST: %s", e)
             self._ws_streamer = None
@@ -763,6 +793,9 @@ class MarketFeed:
             if force_status or (now_mono - self._last_status_check_mono) >= 30.0:
                 self._last_status_check_mono = now_mono
                 st_res = self.http.get("https://api.upstox.com/v2/market/status/NSE", timeout=2)
+                self._check_market_response(st_res)
+                if self._auth_rejected:
+                    return
                 if st_res.status_code == 200:
                     st = st_res.json().get("data", {}).get("status", "UNKNOWN")
                     with self._lock:
@@ -781,6 +814,7 @@ class MarketFeed:
                 params={"instrument_key": ",".join(keys)},
                 timeout=2,
             )
+            self._check_market_response(q_res)
             if q_res.status_code == 200:
                 data = q_res.json().get("data", {})
                 by_tok = {q.get("instrument_token"): q for q in data.values() if isinstance(q, dict)}
@@ -834,11 +868,16 @@ class MarketFeed:
                                 self.candles_1m, self.spot, self.vix, today_date=today_str
                             )
                 self._notify_update()
+        except requests.RequestException as e:
+            self._connection_error = True
+            logger.warning("Could not reach Upstox market quotes: %s", type(e).__name__)
         except Exception as e:
             logger.warning("Upstox quote poll error: %s", e)
 
     def start_replay(self, from_date: str, to_date: str) -> dict:
         """Fetch 1-minute historical candles from Upstox API for the date range and activate replay."""
+        if not UPSTOX_ACCESS_TOKEN:
+            return {"status": "error", "message": "Set UPSTOX_ACCESS_TOKEN in the Live UI .env and restart."}
         try:
             url = f"https://api.upstox.com/v2/historical-candle/{NIFTY_INSTRUMENT_KEY}/1minute/{to_date}/{from_date}"
             r = self.http.get(url, timeout=10)
@@ -1035,6 +1074,10 @@ class MarketFeed:
                         continue
 
                     tick_count += 1
+                    if not self._bootstrapped:
+                        self._ensure_live_bootstrap()
+                        if not self._is_live_access_allowed():
+                            continue
                     now_mono = time.monotonic()
                     stale_thresh = 1.5 if self.is_market_open else 5.0
                     since_ws = (now_mono - self._last_ws_msg_mono) if self._last_ws_msg_mono > 0 else 999.0
@@ -1078,7 +1121,7 @@ class MarketFeed:
                         self.poll_market_quotes()
                         if self.enable_ws and self._ws_streamer is None and tick_count % 8 == 0:
                             self._start_websocket()
-                        time.sleep(0.25)
+                        time.sleep(2.0 if self._connection_error else 0.25)
                     else:
                         if tick_count % 120 == 0 and self.is_market_open:
                             # Offload 60s 1m candle reconciliation off-thread (zero loop pause)
@@ -1107,7 +1150,18 @@ class MarketFeed:
 
         now = datetime.now(IST)
         completed = []
+        feed_label, feed_error = self.feed_source, None
         if not self.simulation_mode:
+            if self.live_data_enabled:
+                if not UPSTOX_ACCESS_TOKEN:
+                    feed_label = "UPSTOX AUTH REQUIRED"
+                    feed_error = "Set UPSTOX_ACCESS_TOKEN in the Live UI .env and restart."
+                elif self._auth_rejected:
+                    feed_label = "UPSTOX AUTH REJECTED"
+                    feed_error = "Upstox rejected market-data access. Check the token and restart."
+                elif self._connection_error:
+                    feed_label = "UPSTOX UNREACHABLE"
+                    feed_error = "The dashboard could not reach Upstox market data."
             minute_start = now.replace(second=0, microsecond=0)
             for bar in self.today_candles:
                 try:
@@ -1122,8 +1176,8 @@ class MarketFeed:
         return {
             "spot": self.spot,
             "vix": self.vix,
-            "status": self.market_status,
-            "is_open": self.is_market_open,
+            "status": feed_label if feed_error else self.market_status,
+            "is_open": not feed_error and self.is_market_open,
             "simulation": self.simulation_mode,
             "sim_timestamp": self.sim_timestamp,
             "replay_range": self.replay_range,
@@ -1134,7 +1188,8 @@ class MarketFeed:
             "active_expiry": exp_iso,
             "expiry_label": exp_label,
             "expiry_dte": dte,
-            "feed_source": self.feed_source,
+            "feed_source": feed_label,
+            "feed_error": feed_error,
             "option_chain": chain_snap,
             "completed_bars": completed,
             "last_updated": self.last_updated or datetime.now(IST).strftime("%H:%M:%S"),

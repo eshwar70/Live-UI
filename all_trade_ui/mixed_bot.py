@@ -25,6 +25,22 @@ def _apply(bot, state):
     bot.last_exit_time = datetime.fromisoformat(last_exit) if last_exit else None
 
 
+def _bot_root():
+    ui_root = Path(__file__).resolve().parents[1]
+    configured = os.environ.get("MIXED_BOT_ROOT")
+    candidates = (
+        (Path(configured).expanduser(),) if configured else (
+            ui_root / "new mixed bot",
+            ui_root.parent / "antigravity" / "new mixed bot",
+            ui_root.parent / "antigravity-publish" / "new mixed bot",
+        )
+    )
+    for candidate in candidates:
+        if (candidate / "dashboard_integration.py").is_file():
+            return candidate.resolve()
+    raise FileNotFoundError("Set MIXED_BOT_ROOT to the published New Mixed Bot folder in Antigravity")
+
+
 def _worker(root):
     sys.path[:0] = [str(root / "Live-UI"), str(root)]
     from dashboard_integration import BOT_ID, IntegratedHub
@@ -70,14 +86,11 @@ else:
             try:
                 if self._worker is None or self._worker.poll() is not None:
                     self.close_worker()
-                    default_root = Path(__file__).resolve().parents[2] / "antigravity-publish" / "new mixed bot"
-                    bot_root = Path(os.environ.get("MIXED_BOT_ROOT") or default_root).resolve()
-                    if not (bot_root / "dashboard_integration.py").is_file():
-                        raise FileNotFoundError("Set MIXED_BOT_ROOT to the published New Mixed Bot folder")
                     self._worker = subprocess.Popen(
-                        [sys.executable, "-B", str(Path(__file__).resolve()), str(bot_root)],
+                        [sys.executable, "-B", str(Path(__file__).resolve()), str(_bot_root())],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-                        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                        # The UI authenticates the shared feed. The worker only evaluates ticks.
+                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "UPSTOX_ACCESS_TOKEN": ""},
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                 request = {"cmd": command, "state": _export(self), **data}
@@ -97,6 +110,10 @@ else:
 
         def process_market_tick(self, ctx):
             if self.status == "KILLED":
+                return False
+            if ctx.get("feed_error") and not self.current_trade:
+                self.status = "WAIT_DATA"
+                self.radar = {**self.radar, "status": ctx["market_status"], "notes": ctx["feed_error"]}
                 return False
             payload = {key: value.isoformat() if isinstance(value, datetime) else value
                        for key, value in ctx.items()}

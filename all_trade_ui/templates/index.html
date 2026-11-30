@@ -1964,6 +1964,9 @@
                             tokEl.textContent = `TIMELAPSE ${pct}%${simClk ? ' · ' + simClk : ''}`;
                             tokEl.style.color = 'var(--accent-cyan)';
                         }
+                    } else if (m.feed_error) {
+                        tokEl.textContent = m.feed_source;
+                        tokEl.style.color = 'var(--accent-amber)';
                     } else {
                         const src = m.feed_source || 'LIVE';
                         const isPaused = src.startsWith('PAUSED') || src.startsWith('IDLE');

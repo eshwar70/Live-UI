@@ -27,6 +27,8 @@ _load_dotenv(BASE_DIR.parent / ".env")
 
 # Upstox User Access Token (loaded from environment or gitignored .env)
 UPSTOX_ACCESS_TOKEN = os.environ.get("UPSTOX_ACCESS_TOKEN", "").strip()
+if UPSTOX_ACCESS_TOKEN == "your_upstox_access_token_here":
+    UPSTOX_ACCESS_TOKEN = ""
 
 UPSTOX_HEADERS = {
     "Authorization": f"Bearer {UPSTOX_ACCESS_TOKEN}",

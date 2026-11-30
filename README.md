@@ -45,11 +45,16 @@ A real-time multi-bot Nifty 50 options paper-trading arena powered by Upstox Web
 
 ## New Mixed Bot
 
-Set `MIXED_BOT_ROOT` to the [published New Mixed Bot folder](https://github.com/eshwar70/antigravity/tree/1da660b86aacaf16ca77e7e55e4ac8bebc2d7410/new%20mixed%20bot)
-in a local Antigravity checkout. A sibling checkout named `antigravity-publish`
-is discovered automatically. The bot starts off in a fresh session and uses
-current, sized WebSocket option quotes for its paper executions. For options
-scenario testing, use the published bot's offline replay.
+New Mixed Bot uses the same Upstox connection as the other Live UI bots.
+Keep your existing `UPSTOX_ACCESS_TOKEN` in the Live UI `.env` or environment.
+The paper worker receives option quotes from the shared feed and needs no
+separate token. Restart Live UI after changing the token.
+
+A sibling checkout named `antigravity` or `antigravity-publish` is discovered
+automatically. For another location, set `MIXED_BOT_ROOT` to the
+[published New Mixed Bot folder](https://github.com/eshwar70/antigravity/tree/1da660b86aacaf16ca77e7e55e4ac8bebc2d7410/new%20mixed%20bot).
+The bot starts off in a fresh session. For options scenario testing, use the
+published bot's offline replay.
 
 Start a localhost preview with every bot off and a separate in-memory session
 using `python -m all_trade_ui.run --review --port 8888`.
