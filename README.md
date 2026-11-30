@@ -53,8 +53,12 @@ separate token. Restart Live UI after changing the token.
 A sibling checkout named `antigravity` or `antigravity-publish` is discovered
 automatically. For another location, set `MIXED_BOT_ROOT` to the
 [published New Mixed Bot folder](https://github.com/eshwar70/antigravity/tree/1da660b86aacaf16ca77e7e55e4ac8bebc2d7410/new%20mixed%20bot).
-The bot starts off in a fresh session. For options scenario testing, use the
-published bot's offline replay.
+The bot starts off in a fresh session. Chart replay uses the Live UI 51.1
+paper strategy with one lot. Live entries use Mixed v2 when the specialist
+engine and fresh market depth and Greeks are available. When those specialist
+inputs are incomplete, fresh sized quotes from the shared feed support
+one-lot 51.1 paper trades. The bot card shows when this fallback is in use.
+Use the published bot's offline replay to test the nine specialist policies.
 
 Start a localhost preview with every bot off and a separate in-memory session
 using `python -m all_trade_ui.run --review --port 8888`.

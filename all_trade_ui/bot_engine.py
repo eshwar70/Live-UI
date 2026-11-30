@@ -673,7 +673,7 @@ class BotEngineHub:
         self._persist_lock = threading.Lock()
         self._init_bots()
         self._load_dropin_bots()
-        self.bots[MIXED_BOT_ID] = MixedBot(self.initial_wallet)
+        self.bots[MIXED_BOT_ID] = MixedBot(self.initial_wallet, self.bots["bot_51_1"].cfg)
         self.load_state()
         for bot in self.bots.values():
             if start_paused:
@@ -1311,6 +1311,7 @@ class BotEngineHub:
                             "current_trade": copy.deepcopy(bot.current_trade),
                             "trades_history": copy.deepcopy(bot.trades_history),
                             "reset_history": copy.deepcopy(bot.reset_history),
+                            "last_exit_time": bot.last_exit_time,
                         }
                         for b_id, bot in self.bots.items()
                     },
@@ -1354,6 +1355,8 @@ class BotEngineHub:
                         bot.current_trade = copy.deepcopy(sb.get("current_trade"))
                         bot.trades_history = copy.deepcopy(sb.get("trades_history", []))
                         bot.reset_history = copy.deepcopy(sb.get("reset_history", []))
+                        bot.last_exit_time = sb.get("last_exit_time")
+                        bot._last_sim_exit_dt = None
                         bot._sim_day_date = None
                         bot._sim_day_pnl = 0.0
                         bot._sim_day_peak_pnl = 0.0

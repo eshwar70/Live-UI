@@ -31,6 +31,19 @@ from .indicators import compute_market_features, bs_option_metrics
 logger = logging.getLogger("market_feed")
 
 
+def _upstox_time(value):
+    try:
+        text = str(value)
+        if text.isdecimal() and int(text) > 0:
+            return datetime.fromtimestamp(int(text) / 1000, IST)
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if stamp.utcoffset() is not None:
+            return stamp.astimezone(IST)
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
 class MarketFeed:
     """Centralized live data feed manager with WebSocket V3 streaming."""
 
@@ -541,6 +554,36 @@ class MarketFeed:
                     keys.append(k)
         return list(dict.fromkeys(keys))
 
+    def _research_quote(self, key, quote_time, trade_time, book, ltp, previous, *, iv=0, delta=0):
+        """Normalize the depth supplied by the shared REST or WebSocket feed."""
+        stamp = _upstox_time(quote_time)
+        if stamp is None:
+            return previous
+        prior_stamp = _upstox_time(previous.get("quote_time"))
+        if prior_stamp is not None and stamp < prior_stamp:
+            return previous
+        contract = self._contract_meta.get(key, {})
+        try:
+            lot = int(contract["lot_size"])
+            tick = float(contract["tick_size"]) / 100
+            expiry = contract["expiry"]
+            if lot <= 0 or tick <= 0:
+                return previous
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return previous
+        trade_stamp = _upstox_time(trade_time)
+        current_greeks = iv > 0 and 0 < abs(delta) <= 1
+        return {
+            "key": key, "expiry": expiry, "lot": lot, "tick": tick, "ltp": ltp,
+            "bid": book.get("bidP"), "ask": book.get("askP"),
+            "bid_qty": book.get("bidQ"), "ask_qty": book.get("askQ"),
+            "quote_time": stamp.isoformat(),
+            "last_trade_time": trade_stamp.isoformat() if trade_stamp else previous.get("last_trade_time"),
+            "greeks_time": stamp.isoformat() if current_greeks else previous.get("greeks_time"),
+            "iv": iv if current_greeks else previous.get("iv"),
+            "delta": delta if current_greeks else previous.get("delta"),
+        }
+
     def _handle_ws_message(self, data_dict: dict):
         """Process real-time Upstox WebSocket V3 tick payloads (<50ms latency)."""
         if not isinstance(data_dict, dict):
@@ -640,7 +683,7 @@ class MarketFeed:
                 if not opt_meta:
                     continue
                 strike, kind = opt_meta
-                mff = (f_obj.get("fullFeed") or {}).get("marketFF") or {}
+                mff = (f_obj.get("fullFeed") or {}).get("marketFF") or f_obj.get("firstLevelWithGreeks") or {}
                 ltpc = mff.get("ltpc") or f_obj.get("ltpc") or {}
                 if ltpc.get("ltt"):
                     try:
@@ -648,11 +691,12 @@ class MarketFeed:
                     except Exception:
                         pass
                 depth = (mff.get("marketLevel") or {}).get("bidAskQuote") or []
+                top = depth[0] if depth else mff.get("firstDepth") or {}
                 greeks = mff.get("optionGreeks") or {}
 
                 ltp = float(ltpc.get("ltp") or 0.0)
-                bid = float(depth[0].get("bidP") or ltp) if depth else ltp
-                ask = float(depth[0].get("askP") or ltp) if depth else ltp
+                bid = float(top.get("bidP") or ltp)
+                ask = float(top.get("askP") or ltp)
                 delta = round(float(greeks.get("delta") or 0.0), 3)
                 raw_iv = float(mff.get("iv") or greeks.get("iv") or 0.0)
                 iv_pct = round(raw_iv * 100.0 if 0.0 < raw_iv < 5.0 else raw_iv, 2)
@@ -673,22 +717,11 @@ class MarketFeed:
                         "oi": int(mff.get("oi") or existing.get("oi", 0)),
                         "volume": int(mff.get("vtt") or existing.get("volume", 0)),
                     }
-                    # The Mixed worker only consumes timestamped, sized depth from WS.
-                    contract = self._contract_meta.get(key, {})
-                    try:
-                        quote_time = datetime.fromtimestamp(int(data_dict["currentTs"]) / 1000, IST).isoformat()
-                        trade_time = datetime.fromtimestamp(int(ltpc["ltt"]) / 1000, IST).isoformat()
-                        top = depth[0]
-                        self.option_chain[(strike, kind)]["research_quote"] = {
-                            "key": key, "expiry": contract["expiry"], "lot": int(contract["lot_size"]),
-                            "tick": float(contract["tick_size"]) / 100,
-                            "bid": float(top["bidP"]), "ask": float(top["askP"]),
-                            "bid_qty": int(top["bidQ"]), "ask_qty": int(top["askQ"]),
-                            "quote_time": quote_time, "last_trade_time": trade_time,
-                            "greeks_time": quote_time, "iv": iv_pct, "delta": delta, "ltp": ltp,
-                        }
-                    except (KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
-                        pass
+                    previous = (existing.get("research_quote") or {}) if existing.get("key") == key else {}
+                    raw = self._research_quote(key, data_dict.get("currentTs"), ltpc.get("ltt"),
+                                               top, ltp, previous, iv=iv_pct, delta=delta) if top else previous
+                    if raw:
+                        self.option_chain[(strike, kind)]["research_quote"] = raw
                     updated_any = True
 
             if updated_any:
@@ -856,8 +889,15 @@ class MarketFeed:
                                     "oi": int(q.get("oi") or existing.get("oi", 0)),
                                     "volume": int(q.get("volume") or existing.get("volume", 0)),
                                 }
-                                if existing.get("key") == tok and existing.get("research_quote"):
-                                    self.option_chain[(strike, kind)]["research_quote"] = existing["research_quote"]
+                                previous = (existing.get("research_quote") or {}) if existing.get("key") == tok else {}
+                                best_bid = buys[0] if buys else {}
+                                best_ask = sells[0] if sells else {}
+                                book = {"bidP": best_bid.get("price"), "askP": best_ask.get("price"),
+                                        "bidQ": best_bid.get("quantity"), "askQ": best_ask.get("quantity")}
+                                raw = self._research_quote(tok, q.get("timestamp"), q.get("last_trade_time"),
+                                                           book, ltp, previous)
+                                if raw:
+                                    self.option_chain[(strike, kind)]["research_quote"] = raw
 
                         self.last_updated = now_dt.strftime("%H:%M:%S.%f")[:-3]
                         if self.is_market_open and self.spot > 0:
