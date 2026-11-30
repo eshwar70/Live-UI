@@ -5,6 +5,7 @@
 
 # Runtime state & logs
 all_trade_ui/session_state.json
+bot_state/
 *.log
 
 # End-of-day exports & archives

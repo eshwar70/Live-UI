@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live UI · Bot activity</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #e8eef7; background: #0d1118; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 1440px); margin: 0 auto 4rem; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1.5rem; margin: 2.5rem 0 1.5rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 2rem; letter-spacing: -.04em; }
+    h2 { font-size: 1.15rem; }
+    h3 { font-size: .95rem; margin-bottom: .5rem; }
+    .muted, dt { color: #a0aec2; }
+    #bots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1rem; align-items: start; }
+    article { min-width: 0; border: 1px solid #2a3445; border-radius: .8rem; background: #151c27; padding: 1rem; }
+    .card-heading { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; justify-content: space-between; }
+    .pill { color: #a0aec2; background: #202a39; padding: .14rem .55rem; border-radius: 1rem; font-size: .82rem; }
+    [data-availability="reported"] .pill { color: #b3e9d7; background: #1b3836; }
+    [data-availability="unreadable"] .pill { color: #ffcf9a; }
+    .report { margin: .55rem 0; }
+    .section { border-top: 1px solid #2a3445; margin-top: .9rem; padding-top: .7rem; }
+    dl { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: .5rem 0; font-variant-numeric: tabular-nums; }
+    dd { margin: 0; }
+    summary { cursor: pointer; overflow-wrap: anywhere; }
+    .record { padding: .4rem 0; border-bottom: 1px solid #263041; }
+    .record:last-child { border-bottom: 0; }
+    pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; color: #c6d1e2; background: #101722; padding: .6rem; }
+    .source { color: #a0aec2; font-size: .82rem; overflow-wrap: anywhere; }
+    [role="status"] { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Bot activity</h1>
+        <p class="muted">Read-only view of each bot’s reported activity</p>
+      </div>
+      <p id="status" class="muted" role="status">Checking bot reports…</p>
+    </header>
+    <div id="bots"></div>
+  </main>
+  <script>
+    const grid = document.getElementById('bots');
+    const status = document.getElementById('status');
+    const cards = new Map();
+    const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+    const availability = {
+      missing: 'No bot report yet',
+      unreadable: 'Report temporarily unavailable',
+      reported: 'Snapshot available',
+    };
+
+    function node(tag, text, className) {
+      const element = document.createElement(tag);
+      if (text !== undefined) element.textContent = text;
+      if (className) element.className = className;
+      return element;
+    }
+
+    function present(value) {
+      return value !== null && value !== undefined && value !== '';
+    }
+
+    function display(value) {
+      return typeof value === 'number' ? number.format(value) : String(value);
+    }
+
+    function time(value) {
+      if (!present(value)) return 'Not reported';
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+    }
+
+    function metrics(entries) {
+      const list = node('dl');
+      for (const [label, value] of entries) {
+        if (!present(value)) continue;
+        const item = node('div');
+        item.append(node('dt', label), node('dd', display(value)));
+        list.append(item);
+      }
+      return list;
+    }
+
+    function details(key, label, expanded, className) {
+      const item = node('details', undefined, className);
+      item.dataset.key = key;
+      item.open = expanded.has(key);
+      item.append(node('summary', label));
+      return item;
+    }
+
+    function recordLabel(record, fallback) {
+      const instrument = record.symbol ?? record.instrument ?? record.key;
+      const labels = [record.side, record.strike, record.kind, instrument].filter(present);
+      if (Array.isArray(record.legs)) labels.push(`${record.legs.length} legs`);
+      return labels.length ? labels.join(' · ') : fallback;
+    }
+
+    function recordList(key, records, expanded, container) {
+      for (const [index, record] of records.entries()) {
+        const id = record.id ?? record.entered ?? index;
+        const label = recordLabel(record, key === 'position' ? 'Position' : 'Trade');
+        const fields = [
+          ['Quantity', record.quantity ?? record.qty], ['Entry', record.entry],
+          ['Exit', record.exit], ['Net P&L', record.net_pnl],
+          ['Entered', present(record.entered) ? time(record.entered) : null],
+          ['Exited', present(record.exited) ? time(record.exited) : null],
+          ['Reason', record.reason],
+        ];
+        const item = node('div', undefined, 'record');
+        const raw = details(`${key}-${id}-${index}`, 'Reported fields', expanded, 'muted');
+        raw.append(node('pre', JSON.stringify(record, null, 2)));
+        item.append(node('strong', label), metrics(fields), raw);
+        container.append(item);
+      }
+    }
+
+    function renderCard(bot) {
+      const current = cards.get(bot.id);
+      const signature = JSON.stringify(bot);
+      if (current?.signature === signature) return;
+      const expanded = new Set(Array.from(current?.element.querySelectorAll('details[open]') ?? [], item => item.dataset.key));
+      const card = node('article');
+      card.dataset.availability = bot.availability;
+      const heading = node('div', undefined, 'card-heading');
+      heading.append(node('h2', bot.name), node('span', availability[bot.availability], 'pill'));
+      card.append(heading);
+      if (bot.availability === 'reported') {
+        card.append(node('p', `Last bot report · ${time(bot.updated_at)}`, 'muted report'));
+        card.append(metrics([['Session', bot.day], ['Bot status', bot.status], ['Cash', bot.cash], ['Equity', bot.equity]]));
+        if (present(bot.last_decision) || present(bot.pending)) {
+          const decision = bot.last_decision;
+          const label = decision?.reason ?? (typeof decision === 'string' ? decision : 'Latest reported decision');
+          const detail = details('decision', label, expanded, 'section');
+          detail.append(node('pre', JSON.stringify({ last_decision: decision, pending: bot.pending }, null, 2)));
+          card.append(detail);
+        }
+        const positions = node('section', undefined, 'section');
+        positions.append(node('h3', 'Reported positions'));
+        if (bot.positions.length) recordList('position', bot.positions, expanded, positions);
+        else positions.append(node('p', 'No position reported', 'muted'));
+        card.append(positions);
+        const trades = details('trades', `Trade history · ${bot.trades.length}`, expanded, 'section');
+        recordList('trade', bot.trades, expanded, trades);
+        card.append(trades);
+      }
+      const source = details('source', 'State file', expanded, 'section source');
+      source.append(node('p', bot.source));
+      card.append(source);
+      if (current) current.element.replaceWith(card);
+      else grid.append(card);
+      cards.set(bot.id, { element: card, signature });
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch('/api/state', { cache: 'no-store' });
+        if (!response.ok) throw new Error('State check failed');
+        const state = await response.json();
+        for (const bot of state.bots) renderCard(bot);
+        status.textContent = `Files checked · ${time(state.checked_at)}`;
+      } catch {
+        status.textContent = 'Unable to refresh bot reports. Showing last loaded view.';
+      } finally {
+        window.setTimeout(refresh, 4000);
+      }
+    }
+
+    refresh();
+  </script>
+</body>
+</html>

@@ -414,5 +414,8 @@ def run_server(port: int = DEFAULT_PORT, *, review: bool = False):
 
 
 if __name__ == "__main__":
-    p = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PORT
-    run_server(p)
+    from .run import main
+
+    if len(sys.argv) == 2 and sys.argv[1].isdigit():
+        sys.argv.insert(1, '--port')
+    main()

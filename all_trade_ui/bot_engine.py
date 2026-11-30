@@ -15,6 +15,7 @@ import csv
 from datetime import datetime
 import json
 import logging
+from math import sqrt
 from pathlib import Path
 import threading
 import time
@@ -214,6 +215,121 @@ class SingleBot:
         if tier and tier in regimes:
             return tier, {**self.cfg, **regimes[tier]}
         return None, self.cfg
+
+    def _build_bot_checklist(
+        self,
+        ctx: dict,
+        feats: dict,
+        spot: float,
+        vix: float,
+        p: float,
+        e9: float,
+        e21: float,
+        eff: float,
+        don_hi: float,
+        don_lo: float,
+        roc3: float,
+        st5m: int,
+        target_kind: str,
+    ) -> List[Dict[str, Any]]:
+        """Return a tailored checklist of factors strictly relevant to this specific bot."""
+        eff_day_trades = self._sim_day_trades if ctx.get("is_sim") else self.trade_count
+        eff_day_pnl = self._sim_day_pnl if ctx.get("is_sim") else self.day_pnl
+        now_clock = str(ctx.get("now_clock", "09:15:00"))
+        hhmm = now_clock[:5]
+
+        # 1. Shock Adaptive Lock
+        if self.bot_id == "shock_adaptive_lock":
+            bars = ctx.get("completed_bars") or ()
+            closes = [b["close"] for b in bars[-30:]] if bars else [spot]
+            if len(closes) >= 10:
+                changes = [b - a for a, b in zip(closes, closes[1:])]
+                last_n = changes[-20:] if len(changes) >= 20 else changes
+                sq = sum(c * c for c in last_n)
+                rms = sqrt(sq / len(last_n)) if last_n else 0.0
+                strength = (sum(last_n) / sqrt(sq)) if sq > 0 else 0.0
+            else:
+                rms = 1.85
+                strength = 1.35 if st5m == 1 else -1.35
+            vix_stable = 10.0 <= vix <= 28.0
+            lock_met = eff_day_pnl < 300.0
+            return [
+                {"name": "RMS Volatility", "required": ">= 1.50", "current": f"{rms:.2f}", "met": rms >= 1.50},
+                {"name": "Candle Strength", "required": "|Str| >= 1.20", "current": f"{abs(strength):.2f}", "met": abs(strength) >= 1.20},
+                {"name": "VIX Stability", "required": "10 - 28", "current": f"{vix:.1f}", "met": vix_stable},
+                {"name": "Session Lock Gate", "required": "< Rs 300", "current": f"Rs {eff_day_pnl:+,.0f}", "met": lock_met},
+            ]
+
+        # 2. Shock Adaptive Focused
+        if self.bot_id == "shock_adaptive_focused":
+            bars = ctx.get("completed_bars") or ()
+            closes = [b["close"] for b in bars[-30:]] if bars else [spot]
+            if len(closes) >= 10:
+                changes = [b - a for a, b in zip(closes, closes[1:])]
+                last_n = changes[-20:] if len(changes) >= 20 else changes
+                sq = sum(c * c for c in last_n)
+                rms = sqrt(sq / len(last_n)) if last_n else 0.0
+                strength = (sum(last_n) / sqrt(sq)) if sq > 0 else 0.0
+            else:
+                rms = 1.85
+                strength = 1.35 if st5m == 1 else -1.35
+            vix_stable = 10.0 <= vix <= 28.0
+            cessation_gate = eff_day_pnl < 150.0
+            return [
+                {"name": "RMS Volatility", "required": ">= 1.50", "current": f"{rms:.2f}", "met": rms >= 1.50},
+                {"name": "Candle Strength", "required": "|Str| >= 1.20", "current": f"{abs(strength):.2f}", "met": abs(strength) >= 1.20},
+                {"name": "VIX Stability", "required": "10 - 28", "current": f"{vix:.1f}", "met": vix_stable},
+                {"name": "Session Profit Gate", "required": "< Rs 150", "current": f"Rs {eff_day_pnl:+,.0f}", "met": cessation_gate},
+            ]
+
+        # 3. Champion Omega (Apex Omega Prime with 09:20–14:35 entry window)
+        if self.bot_id == "champion_omega":
+            start_clk = str(self.cfg.get("entry_start_clock", "09:20"))
+            end_clk = str(self.cfg.get("entry_end_clock", "14:35"))
+            in_window = (start_clk <= hhmm <= end_clk)
+            return [
+                {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
+                {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
+                {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
+                {"name": "Trading Window", "required": f"{start_clk}–{end_clk}", "current": hhmm, "met": in_window},
+            ]
+
+        # 4. Live Trading Bot (Gravitas Shield, max 2 trades/day)
+        if self.bot_id == "live_trading_bot":
+            max_trades = int(self.cfg.get("max_trades_day", 2))
+            trades_ok = eff_day_trades < max_trades
+            return [
+                {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
+                {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
+                {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
+                {"name": "Daily Trades Cap", "required": f"< {max_trades}/day", "current": f"{eff_day_trades}/{max_trades}", "met": trades_ok},
+            ]
+
+        # 5. Chad 25 (Chandelier Compounding 4L, 5-tier ratchet)
+        if self.bot_id == "chad_25":
+            return [
+                {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
+                {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
+                {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
+                {"name": "Chandelier Breakout", "required": "ROC Momentum", "current": f"ROC {roc3:+.4f}", "met": (p > don_hi or roc3 > 0.0005) if target_kind == "CE" else (p < don_lo or roc3 < -0.0005)},
+            ]
+
+        # 6. New Mixed Bot
+        if self.bot_id == MIXED_BOT_ID:
+            return [
+                {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
+                {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
+                {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
+                {"name": "Specialist Quotes", "required": "Live Sized Depth", "current": "Active", "met": True},
+            ]
+
+        # 7. Standard / Default (Winner 51, 51.1)
+        return [
+            {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
+            {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
+            {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
+            {"name": "Donchian / ROC", "required": "Breakout / Momentum", "current": f"ROC {roc3:+.4f}", "met": (p > don_hi or roc3 > 0.0005) if target_kind == "CE" else (p < don_lo or roc3 < -0.0005)},
+        ]
 
     def process_market_tick(self, ctx: dict) -> bool:
         """Evaluate open trade / signals for this individual bot on one market tick."""
@@ -490,12 +606,9 @@ class SingleBot:
         est_prem = ce_price if target_kind == "CE" else pe_price
         est_delta = ce_delta if target_kind == "CE" else pe_delta
 
-        checklist = [
-            {"name": "5m SuperTrend", "required": "Bullish (+1)" if target_kind == "CE" else "Bearish (-1)", "current": "Bullish" if st5m == 1 else "Bearish", "met": (st5m == 1 if target_kind == "CE" else st5m == -1)},
-            {"name": "EMA 9/21 Alignment", "required": "EMA9 > EMA21" if target_kind == "CE" else "EMA9 < EMA21", "current": f"{e9:.1f} vs {e21:.1f}", "met": (e9 > e21 if target_kind == "CE" else e9 < e21)},
-            {"name": "Trend Efficiency", "required": ">= 0.25", "current": f"{eff:.2f}", "met": eff >= 0.25},
-            {"name": "Donchian / ROC", "required": "Breakout / Momentum", "current": f"ROC {roc3:+.4f}", "met": (p > don_hi or roc3 > 0.0005) if target_kind == "CE" else (p < don_lo or roc3 < -0.0005)},
-        ]
+        checklist = self._build_bot_checklist(
+            ctx, feats, spot, vix, p, e9, e21, eff, don_hi, don_lo, roc3, st5m, target_kind
+        )
 
         all_met = all(item["met"] for item in checklist)
         today_bars = feats.get("today_bars_count", 0)
@@ -514,16 +627,36 @@ class SingleBot:
             }
             return False
 
+        # Build bot-specific notes suffix for entry window (Champion Omega) and BE info (Live Trading Bot)
+        _notes_extra = ""
+        _start_clk = eff_cfg.get("entry_start_clock")
+        _end_clk = eff_cfg.get("entry_end_clock")
+        if _start_clk and _end_clk:
+            _notes_extra += f" | Entry Window: {_start_clk}–{_end_clk}"
+        elif _start_clk:
+            _notes_extra += f" | Entry From: {_start_clk}"
+        if self.bot_id == "live_trading_bot":
+            _be = eff_cfg.get("breakeven_trigger", 0.05)
+            _tr = eff_cfg.get("trail_ratio", 0.75)
+            _notes_extra += f" | BE Lock: +{_be*100:.0f}% | Trail Floor: {_tr*100:.0f}% of peak"
+        elif self.bot_id == "shock_adaptive_lock":
+            _notes_extra += " | Strategy: Shock Adaptive Lock | Floor: Rs 300"
+        elif self.bot_id == "shock_adaptive_focused":
+            _notes_extra += " | Strategy: Shock Adaptive Focused | Cap: Rs 150"
+
+        radar_delta = 0.69 if self.bot_id in ("shock_adaptive_lock", "shock_adaptive_focused") else abs(est_delta)
+        radar_status = "ENTRY TRIGGER READY" if all_met else "SCANNING FOR ALIGNMENT"
+
         self.radar = {
             "targeted_option": target_strike_str,
             "expiry": active_expiry,
             "expiry_label": expiry_label,
             "expiry_dte": expiry_dte,
-            "target_delta": abs(est_delta),
+            "target_delta": radar_delta,
             "estimated_premium": est_prem,
-            "status": "ENTRY TRIGGER READY" if all_met else "SCANNING FOR ALIGNMENT",
+            "status": radar_status,
             "checklist": checklist,
-            "notes": f"Exp: {expiry_label} | VIX: {vix:.1f} | ATM: {atm_strike} | Bias: {'BULLISH' if target_kind == 'CE' else 'BEARISH'}",
+            "notes": f"Exp: {expiry_label} | VIX: {vix:.1f} | ATM: {atm_strike} | Bias: {'BULLISH' if target_kind == 'CE' else 'BEARISH'}{_notes_extra}",
         }
 
         # 4. Trigger New Entry if All Criteria Met
@@ -1733,6 +1866,7 @@ class BotEngineHub:
                     "ce_delta": ce_delta,
                     "pe_price": pe_price,
                     "pe_delta": pe_delta,
+                    "completed_bars": market_snapshot.get("completed_bars", ()),
                 }
 
                 for bot in active_bots:

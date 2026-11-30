@@ -4,9 +4,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from . import bot_engine, market_feed
-from .config import IST, LOT_SIZE
-from .mixed_bot import LIVE_UI_OWNER
+try:
+    from . import bot_engine, market_feed
+    from .config import IST, LOT_SIZE
+    from .mixed_bot import LIVE_UI_OWNER
+except ImportError:
+    from all_trade_ui import bot_engine, market_feed
+    from all_trade_ui.config import IST, LOT_SIZE
+    from all_trade_ui.mixed_bot import LIVE_UI_OWNER
 
 
 class MixedBotCompatibility(unittest.TestCase):

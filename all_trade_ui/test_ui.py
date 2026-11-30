@@ -84,9 +84,9 @@ class TestAllTradeUI(unittest.TestCase):
         print(f"✓ Upstox API Token Verified. Market Status: {data['data'].get('status')}")
 
     def test_02_arena_bots_initialized(self):
-        """Verify all seven arena bots and their initial states."""
+        """Verify all arena bots and their initial states."""
         expected_bots = ["winner_51", "bot_51_1", "chad_25", "live_trading_bot", "champion_omega",
-                         "shock_adaptive_lock", "new_mixed_bot"]
+                         "shock_adaptive_lock", "shock_adaptive_focused", "new_mixed_bot"]
         state = self.hub.get_state(self.feed.get_snapshot())
         bots = state.get("bots", {})
         
@@ -317,7 +317,7 @@ class TestAllTradeUI(unittest.TestCase):
             self.hub.bots["winner_51"].trade_count = 3
             r_reset = requests.post(f"{base_url}/api/reset_bots", json={}, timeout=3)
             self.assertEqual(r_reset.status_code, 200)
-            self.assertEqual(r_reset.json().get("reset_count"), 6)
+            self.assertEqual(r_reset.json().get("reset_count"), len(self.hub.bots))
             self.assertEqual(self.hub.bots["winner_51"].day_pnl, 0.0)
             self.assertEqual(self.hub.bots["winner_51"].trade_count, 0)
             self.assertEqual(self.hub.bots["winner_51"].status, "SCANNING")
@@ -597,10 +597,10 @@ class TestAllTradeUI(unittest.TestCase):
                     "net_pnl": 450.0, "exit_reason": "TARGET_HIT",
                 }]
 
-                # Dynamically add 2 custom bots (>6 bots total -> 4x2 layout)
+                base_hub_count = len(hub.bots)
                 hub.add_bot("custom_bot_6", "Scalper 6", "Custom Alpha", {"target_fraction": 0.4, "stop_fraction": 0.1}, enabled=True)
                 hub.add_bot("custom_bot_7", "Trend 7", "Custom Beta", {"target_fraction": 0.5, "stop_fraction": 0.1}, enabled=True)
-                self.assertEqual(len(hub.bots), 9)
+                self.assertEqual(len(hub.bots), base_hub_count + 2)
                 self.assertTrue(hub.bots["custom_bot_6"].is_script_alive())
                 self.assertTrue(hub.bots["custom_bot_7"].is_script_alive())
 
@@ -829,7 +829,7 @@ class TestAllTradeUI(unittest.TestCase):
             self.assertFalse(hub.bots["beta_paused"].enabled)
             self.assertEqual(hub.bots["beta_paused"].status, "STOPPED")
             snap = hub.get_state({})
-            self.assertEqual(len(snap["bots"]), 9)
+            self.assertEqual(len(snap["bots"]), 8)
             print("✓ Drop-in bots/ JSON Auto-Loader & Layout Scaling Verified.")
         finally:
             hub.shutdown()

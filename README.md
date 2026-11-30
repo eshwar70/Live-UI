@@ -1,6 +1,63 @@
-# Live Trading UI — Multi-Bot Nifty 50 Arena
+# Live UI
 
-A real-time multi-bot Nifty 50 options paper-trading arena powered by Upstox WebSocket V3, instant Server-Sent Events (SSE) UI streaming, time-lapse historical replay, and automatic end-of-day CSV archiving.
+Live UI displays the positions, trade history and decisions reported by each bot.
+The viewer runs without Upstox credentials. The bot processes own their strategy,
+market data, orders, wallet and session files independently of the viewer.
+
+```bash
+./all_trade_ui/start_ui.sh
+```
+
+You can also double-click `Run_ALL_Trade_UI.command`. The viewer listens at
+[http://127.0.0.1:8888](http://127.0.0.1:8888). If a legacy session is still using
+that port, start the viewer on another port with `./all_trade_ui/start_ui.sh --port 8889`.
+
+## Bot state files
+
+Four standalone paper runners publish `practice_state.json` directly. Run the
+commands from `live-ui` in separate shells if you need to start those runners.
+Each runner uses its own configuration and requires its own normal Upstox setup.
+Winner 51 and 51.1 also require a current-session `nifty_membership.json`.
+Champion Omega refreshes that file in its own runner.
+
+| Bot | Runner command | State path relative to `live-ui` |
+|---|---|---|
+| Winner 51 | `python3 "../winner of 51/winner_51_bot.py" run` | `../winner of 51/run_session/practice_state.json` |
+| 51.1 | `python3 ../51.1/winner_51_1_bot.py run` | `../51.1/run_session/practice_state.json` |
+| Chad 25 | `python3 "../chad 25/bot.py" run --output "../chad 25/live_run_bot_25_chand_4l_f14k_l2500_t70_tr52"` | `../chad 25/live_run_bot_25_chand_4l_f14k_l2500_t70_tr52/practice_state.json` |
+| Champion Omega | `python3 ../champion_omega/champion_bot.py run` | `../champion_omega/champion_live_run/practice_state.json` |
+
+Gravitas, Shock Adaptive Lock, Shock Adaptive Focused and New Mixed Bot have
+cards that wait for native reports. The local Gravitas live command is an
+initialization check, the Shock checkout runs replays, and this setup has no
+standalone New Mixed Bot publisher. If you have a separate runner for one of
+these bots, have it publish to `bot_state/<bot-id>.json` or point the viewer at
+its existing state file with a source manifest. Its card shows the expected path.
+
+For a manifest, keys are bot IDs and relative paths resolve from the manifest
+location. Use `practice_state` for the standalone runners' schema and `snapshot`
+for a bot that reports an array of positions. New IDs create additional cards.
+
+```json
+{
+  "chad_25": {"path": "/path/to/chad-live/practice_state.json", "format": "practice_state"},
+  "my_bot": {"name": "My Bot", "path": "/path/to/my-bot-state.json", "format": "snapshot"}
+}
+```
+
+Start with `./all_trade_ui/start_ui.sh --sources /path/to/sources.json`.
+For `snapshot` files, publish `positions` and `trades` as arrays of objects.
+Optional fields are `status`, `updated_at` (ISO 8601), `day`, `cash`, `equity`,
+`pending` and `last_decision`. Position and trade records can include any
+bot-specific fields, including legs. Replace snapshots atomically from the bot
+process. The viewer uses the bot's own report time and labels historical
+positions as reported snapshot data.
+
+<details>
+<summary>Legacy integrated paper arena documentation</summary>
+
+The optional `--legacy-arena` mode runs the old simulated trading engine and
+its controls. It is separate from the default read-only viewer.
 
 ## Built-In Trading Bots
 
@@ -37,9 +94,9 @@ A real-time multi-bot Nifty 50 options paper-trading arena powered by Upstox Web
    *(Never commit `.env` or live session state files — both are listed in [`.gitignore`](./.gitignore).)*
 3. **Launch the UI:**
    ```bash
-   ./all_trade_ui/start_ui.sh
+   ./all_trade_ui/start_ui.sh --legacy-arena
    # or:
-   python3 -m all_trade_ui.run --port 8888
+   python3 -m all_trade_ui.run --legacy-arena --port 8888
    ```
    Open [http://localhost:8888](http://localhost:8888) in your browser.
 
@@ -106,3 +163,5 @@ live-ui/
 python3 -m py_compile all_trade_ui/*.py
 python3 all_trade_ui/test_ui.py
 ```
+
+</details>
