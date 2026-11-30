@@ -13,8 +13,11 @@ You can also double-click `Run_ALL_Trade_UI.command`. The viewer listens at
 that port, start the viewer on another port with `./all_trade_ui/start_ui.sh --port 8889`.
 
 **Current trade** shows the bot's reported open positions. A separate setup
-panel appears when a bot publishes a nonempty `pending` value. **Live** refreshes
-the reports immediately, and **Visible Bots** shows or hides cards.
+panel appears when a bot publishes a nonempty `pending` value. Both show the
+reported contract, expiry, entry, exit, target and stop-loss fields when
+available, including contract details for individual legs. A bot can also
+report its entry conditions before it picks a contract. **Live** refreshes the
+reports immediately, and **Visible Bots** shows or hides cards.
 
 The card switch starts or terminates a configured standalone runner. **Start All**
 and **Stop All** apply to configured runners, and **Restart** restarts running
@@ -74,8 +77,19 @@ override a report path, supply the matching runner command as well to manage it.
 Start with `./all_trade_ui/start_ui.sh --sources /path/to/sources.json`.
 For `snapshot` files, publish `positions` and `trades` as arrays of objects.
 Optional fields are `status`, `updated_at` (ISO 8601), `day`, `cash`, `equity`,
-`pending` and `last_decision`. Position and trade records can include any
-bot-specific fields, including legs. Replace snapshots atomically from the bot
+`pending`, `last_decision`, `conditions`, and `scenarios`. For a position,
+pending option, closed trade or individual leg, report `symbol` or
+`instrument_key`, `strike`, `kind`, and `expiry` as available. Price fields
+include `entry_price`, `exit_price`, `target_price`, `stop_loss`, and
+`trailing_sl`. Position and trade records can include any bot-specific fields,
+including a `legs` array.
+
+Report a checklist as `conditions` on the snapshot or on a particular pending
+option. Each row can include `name`, `current`, `required`, and a boolean
+`met`. Named `scenarios` can also include their own `conditions` arrays.
+The dashboard shows the bot's reported match state, including when that state
+is missing. It does not evaluate conditions or use them to gate a runner.
+Replace snapshots atomically from the bot
 process. The viewer uses the bot's own report time and labels historical
 positions as reported snapshot data.
 

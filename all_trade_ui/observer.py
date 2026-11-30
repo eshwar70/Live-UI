@@ -139,6 +139,9 @@ def read_source(source: Source) -> dict:
         'equity': state.get('equity'),
         'pending': state.get('pending'),
         'last_decision': state.get('last_decision'),
+        'conditions': state.get('conditions'),
+        'scenarios': state.get('scenarios'),
+        'radar': state.get('radar'),
     }
 
 

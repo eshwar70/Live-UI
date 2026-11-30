@@ -20,6 +20,15 @@
     .trade-panel h3 { margin-bottom: 3px; }
     .pending-panel { border-color: var(--accent-amber); }
     .pending-panel h3 { color: var(--accent-amber); }
+    .option-levels { text-align: left; padding: 4px; gap: 4px 8px; }
+    .trade-legs { padding-left: 6px; border-left: 2px solid var(--border-glow); }
+    .conditions-list { display: grid; gap: 3px; list-style: none; }
+    .conditions-list li { padding: 3px 4px; border-bottom: 1px solid var(--border-dim); }
+    .condition-line { display: flex; gap: 4px 8px; justify-content: space-between; flex-wrap: wrap; }
+    .condition-status { font-size: 9px; font-weight: 700; }
+    .condition-waiting { color: var(--accent-amber); }
+    .conditions-count { margin-bottom: 4px; }
+    .record .position-header { flex-wrap: wrap; gap: 3px; }
     #control-result[hidden] { display: none; }
     #control-result { height: auto; min-height: 22px; color: var(--accent-cyan); }
     #paper-dialog { margin: auto; padding: 16px; border: 1px solid var(--border-glow); border-radius: 7px; background: var(--bg-card); color: var(--text-main); }
@@ -120,7 +129,7 @@
     const dropdown = document.getElementById('bot-dropdown');
     const dropdownButton = document.getElementById('bot-dropdown-button');
     const menu = document.getElementById('bot-dropdown-menu');
-    const number = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+    const number = new Intl.NumberFormat('en-IN', { maximumSignificantDigits: 21 });
     const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
     const clock = document.getElementById('live-clock');
     const reportTimeFormat = new Intl.DateTimeFormat('en-IN', {
@@ -177,31 +186,122 @@
     }
 
     function recordLabel(record, fallback) {
-      const instrument = record.symbol ?? record.instrument ?? record.key;
-      const labels = [record.side, record.strike, record.kind, instrument].filter(present);
-      if (Array.isArray(record.legs)) labels.push(`${record.legs.length} legs`);
+      const option = record.option && typeof record.option === 'object' ? record.option : {};
+      const instrument = record.symbol ?? record.trading_symbol ?? record.tradingsymbol ??
+        record.instrument ?? record.instrument_key ?? record.key ??
+        option.symbol ?? option.trading_symbol ?? option.instrument_key ?? (typeof record.option === 'string' ? record.option : null);
+      const labels = [record.side, record.strike ?? option.strike, record.kind ?? record.option_type ?? option.kind ?? option.option_type,
+        instrument].filter(present);
+      if (Array.isArray(record.legs) && record.legs.length) {
+        labels.push(record.legs.length === 1 ? '1 leg' : `${record.legs.length} legs`);
+      }
       return labels.length ? labels.join(' · ') : fallback;
     }
 
+    function optionSummary(record, fallback) {
+      const option = record.option && typeof record.option === 'object' ? record.option : {};
+      const summary = node('div', undefined, 'position-box');
+      const header = node('div', undefined, 'position-header');
+      const kind = String(record.kind ?? record.option_type ?? option.kind ?? option.option_type ?? '').toLowerCase();
+      const strikeClass = kind === 'ce' || kind === 'pe' ? ` ${kind}` : '';
+      const contract = recordLabel(record, '');
+      header.append(node('strong', contract || fallback, `strike-pill mono${strikeClass}`));
+      const expiry = record.expiry_date ?? record.expiry ?? record.expiry_label ??
+        option.expiry_date ?? option.expiry ?? option.expiry_label;
+      if (contract || present(expiry)) {
+        header.append(node('span', present(expiry) ? `Expiry ${display(expiry)}` : 'Expiry not reported', 'qty-tag mono'));
+      }
+      const fields = metrics([
+        ['Quantity', record.quantity ?? record.qty],
+        ['Entry', record.entry_price ?? record.entry],
+        ['Exit', record.exit_price ?? record.exit],
+        ['Planned exit', record.planned_exit_price ?? record.planned_exit],
+        ['Target', record.target_price ?? record.target ?? record.take_profit],
+        ['SL', record.stop_loss_price ?? record.stop_loss ?? record.stop_price ?? record.sl],
+        ['Trailing SL', record.trailing_sl ?? record.trailing_stop],
+        ['Net P&L', record.net_pnl],
+        ['Entered', present(record.entered) ? time(record.entered) : null],
+        ['Exited', present(record.exited) ? time(record.exited) : null],
+        ['Reason', record.reason],
+      ]);
+      fields.classList.add('option-levels');
+      summary.append(header);
+      if (fields.children.length) summary.append(fields);
+      return summary;
+    }
+
+    function conditionState(condition) {
+      const explicit = condition.met ?? condition.matched;
+      if (typeof explicit === 'boolean') return explicit;
+      const status = String(condition.status ?? '').toLowerCase().replaceAll('_', ' ');
+      if (['met', 'matched', 'passed'].includes(status)) return true;
+      if (['not met', 'not matched', 'unmatched', 'failed', 'waiting'].includes(status)) return false;
+      return null;
+    }
+
+    function conditionsPanel(conditions, heading, showSubconditions = true) {
+      if (!conditions || typeof conditions !== 'object') return null;
+      const rows = Array.isArray(conditions) ? conditions : Object.entries(conditions).map(([name, value]) => (
+        value && typeof value === 'object' ? { name, ...value } : { name, met: value, current: typeof value === 'boolean' ? null : value }
+      ));
+      const entries = rows.filter(row => typeof row === 'string' || (row && typeof row === 'object'));
+      if (!entries.length) return null;
+      const panel = node('section', undefined, 'trade-panel');
+      panel.append(node('h3', heading, 'report-heading'));
+      const matchCount = entries.filter(row => conditionState(row) === true).length;
+      panel.append(node('p', `${matchCount}/${entries.length} reported conditions matched`, 'report-line conditions-count'));
+      const list = node('ul', undefined, 'conditions-list');
+      for (const entry of entries) {
+        const condition = typeof entry === 'string' ? { name: entry } : entry;
+        const row = node('li');
+        const line = node('div', undefined, 'condition-line');
+        const status = conditionState(condition);
+        const statusLabel = status === true ? 'Matched' : status === false ? 'Not matched' : condition.status ?? 'Status not reported';
+        const statusClass = status === true ? 'val-positive' : status === false ? 'condition-waiting' : 'val-neutral';
+        line.append(node('strong', condition.name ?? condition.label ?? condition.scenario ?? 'Reported condition', 'report-line'),
+          node('span', statusLabel, `condition-status ${statusClass}`));
+        row.append(line);
+        const current = condition.current ?? condition.observed;
+        const required = condition.required ?? condition.expected ?? condition.threshold;
+        const readings = [present(current) ? `Current ${display(current)}` : '',
+          present(required) ? `Required ${display(required)}` : ''].filter(Boolean);
+        if (readings.length) row.append(node('p', readings.join(' · '), 'report-line mono'));
+        if (showSubconditions) {
+          const nested = conditionsPanel(condition.conditions ?? condition.checklist, 'Scenario conditions', false);
+          if (nested) row.append(nested);
+        }
+        list.append(row);
+      }
+      panel.append(list);
+      return panel;
+    }
+
     function recordList(key, records, expanded, container) {
+      const labels = { position: 'Position', trade: 'Trade', pending: 'Bot-reported setup' };
       for (const [index, record] of records.entries()) {
+        if (!record || typeof record !== 'object') {
+          if (present(record)) container.append(node('p', display(record), 'report-line'));
+          continue;
+        }
         const id = record.id ?? record.entered ?? index;
-        const label = recordLabel(record, key === 'position' ? 'Position' : 'Trade');
-        const fields = [
-          ['Quantity', record.quantity ?? record.qty], ['Entry', record.entry],
-          ['Exit', record.exit], ['Net P&L', record.net_pnl],
-          ['Entered', present(record.entered) ? time(record.entered) : null],
-          ['Exited', present(record.exited) ? time(record.exited) : null],
-          ['Reason', record.reason],
-        ];
-        const item = node('div', undefined, 'record position-box');
-        const header = node('div', undefined, 'position-header');
-        const kind = String(record.kind ?? '').toLowerCase();
-        const strikeClass = kind === 'ce' || kind === 'pe' ? ` ${kind}` : '';
-        header.append(node('strong', label, `strike-pill mono${strikeClass}`));
-        const raw = details(`${key}-${id}-${index}`, 'Reported fields', expanded);
+        const item = node('div', undefined, 'record');
+        item.append(optionSummary(record, labels[key]));
+        if (Array.isArray(record.legs) && record.legs.length) {
+          const legs = node('div', undefined, 'trade-legs');
+          for (const [legIndex, leg] of record.legs.entries()) {
+            if (leg && typeof leg === 'object') legs.append(optionSummary(leg, `Leg ${legIndex + 1}`));
+          }
+          item.append(legs);
+        }
+        if (key === 'pending') {
+          const conditions = conditionsPanel(record.conditions ?? record.checklist, 'Conditions for this option');
+          const scenarios = conditionsPanel(record.scenarios, 'Scenarios for this option');
+          if (conditions) item.append(conditions);
+          if (scenarios) item.append(scenarios);
+        }
+        const raw = details(`${key}-${id}-${index}`, key === 'pending' ? 'Reported setup fields' : 'Reported fields', expanded);
         raw.append(node('pre', JSON.stringify(record, null, 2)));
-        item.append(header, metrics(fields), raw);
+        item.append(raw);
         container.append(item);
       }
     }
@@ -339,17 +439,7 @@
       const candidate = node('section', undefined, 'trade-panel pending-panel');
       candidate.append(node('h3', 'Trade the bot is trying to pick', 'report-heading'));
       const records = Array.isArray(pending) ? pending : [pending];
-      for (const [index, record] of records.entries()) {
-        if (record && typeof record === 'object') {
-          candidate.append(node('p', recordLabel(record, record.reason ?? 'Bot-reported setup'), 'strike-pill mono'));
-          const raw = details(`pending-${index}`, 'Reported setup fields', expanded, 'record');
-          if (recordLabel(record, '') === '') raw.open = true;
-          raw.append(node('pre', JSON.stringify(record, null, 2)));
-          candidate.append(raw);
-        } else if (present(record)) {
-          candidate.append(node('p', display(record), 'report-line'));
-        }
-      }
+      recordList('pending', records, expanded, candidate);
       body.append(candidate);
     }
 
@@ -373,6 +463,12 @@
       body.append(node('p', bot.runner.error ?? runnerLabels[bot.runner.status], 'report-line mono'));
       tradePanels(bot, body, expanded);
       if (bot.availability === 'reported') {
+        const checklist = conditionsPanel(bot.conditions, 'Bot entry conditions')
+          ?? conditionsPanel(bot.radar?.checklist, 'Bot entry conditions')
+          ?? conditionsPanel(bot.last_decision?.conditions, 'Bot entry conditions');
+        const scenarios = conditionsPanel(bot.scenarios ?? bot.last_decision?.scenarios, 'Bot entry scenarios');
+        if (checklist) body.append(checklist);
+        if (scenarios) body.append(scenarios);
         const hero = node('div', undefined, 'pnl-hero-row');
         hero.append(pnlBox('Active P/L', totalPnl(bot.positions, position => position.current_pnl ?? position.unrealized_pnl),
           `${bot.positions.length} reported positions`, 'current-trade'));

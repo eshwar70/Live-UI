@@ -14,7 +14,13 @@ class TestStandaloneControls(unittest.TestCase):
     def test_runner_actions_leave_bot_owned_report_intact(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            snapshot = {'positions': [], 'trades': [], 'pending': {'symbol': 'CE-TEST'}}
+            snapshot = {
+                'positions': [],
+                'trades': [],
+                'pending': {'symbol': 'CE-TEST', 'expiry': '2026-12-01', 'stop_loss': 95},
+                'conditions': [{'name': 'Volume', 'current': 0, 'required': 1, 'met': False}],
+                'scenarios': [{'name': 'Breakout'}],
+            }
             report = root / 'bot.json'
             report.write_text(json.dumps(snapshot), encoding='utf-8')
             manifest = root / 'sources.json'
@@ -40,4 +46,6 @@ class TestStandaloneControls(unittest.TestCase):
             self.assertEqual(runners.snapshot()['report_only']['status'], 'unconfigured')
             self.assertEqual(json.loads(report.read_text(encoding='utf-8')), snapshot)
             source = next(source for source in sources if source.bot_id == 'fixture')
-            self.assertEqual(read_source(source)['pending'], snapshot['pending'])
+            published = read_source(source)
+            for key in ('pending', 'conditions', 'scenarios'):
+                self.assertEqual(published[key], snapshot[key])
