@@ -108,12 +108,15 @@ def read_source(source: Source) -> dict:
 
 def run_observer(port: int, sources: tuple[Source, ...]):
     page = (Path(__file__).parent / 'templates' / 'observer.html').read_bytes()
+    stylesheet = (Path(__file__).parent / 'static' / 'arena.css').read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == '/':
                 self.send_content(page, 'text/html; charset=utf-8')
+            elif path == '/static/arena.css':
+                self.send_content(stylesheet, 'text/css; charset=utf-8')
             elif path == '/api/state':
                 state = {
                     'checked_at': datetime.now(timezone.utc).isoformat(),

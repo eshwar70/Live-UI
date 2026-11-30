@@ -3,52 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Live UI · Bot activity</title>
+  <title>ALL Trade UI — Standalone Bot Reports</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/arena.css">
   <style>
-    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #e8eef7; background: #0d1118; }
-    * { box-sizing: border-box; }
-    body { margin: 0; }
-    main { width: min(100% - 2rem, 1440px); margin: 0 auto 4rem; }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1.5rem; margin: 2.5rem 0 1.5rem; }
-    h1, h2, h3, p { margin: 0; }
-    h1 { font-size: 2rem; letter-spacing: -.04em; }
-    h2 { font-size: 1.15rem; }
-    h3 { font-size: .95rem; margin-bottom: .5rem; }
-    .muted, dt { color: #a0aec2; }
-    #bots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1rem; align-items: start; }
-    article { min-width: 0; border: 1px solid #2a3445; border-radius: .8rem; background: #151c27; padding: 1rem; }
-    .card-heading { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; justify-content: space-between; }
-    .pill { color: #a0aec2; background: #202a39; padding: .14rem .55rem; border-radius: 1rem; font-size: .82rem; }
-    [data-availability="reported"] .pill { color: #b3e9d7; background: #1b3836; }
-    [data-availability="unreadable"] .pill { color: #ffcf9a; }
-    .report { margin: .55rem 0; }
-    .section { border-top: 1px solid #2a3445; margin-top: .9rem; padding-top: .7rem; }
-    dl { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: .5rem 0; font-variant-numeric: tabular-nums; }
-    dd { margin: 0; }
-    summary { cursor: pointer; overflow-wrap: anywhere; }
-    .record { padding: .4rem 0; border-bottom: 1px solid #263041; }
-    .record:last-child { border-bottom: 0; }
-    pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; color: #c6d1e2; background: #101722; padding: .6rem; }
-    .source { color: #a0aec2; font-size: .82rem; overflow-wrap: anywhere; }
-    [role="status"] { font-variant-numeric: tabular-nums; }
+    .controls-section :disabled, .header-actions :disabled { opacity: .55; cursor: not-allowed; }
+    .switch input:disabled + .slider { opacity: .55; cursor: not-allowed; }
+    .card-header { min-height: 26px; height: auto; }
+    .bot-name-row { flex-wrap: wrap; }
+    .bot-title { white-space: normal; overflow-wrap: anywhere; }
+    .report-line { font-size: 10px; color: var(--text-muted); }
+    .report-heading { font-size: 10px; color: var(--text-muted); }
+    .record + .record { margin-top: 4px; }
+    .record summary, .source summary { font-size: 10px; cursor: pointer; overflow-wrap: anywhere; }
+    .record .position-header { margin-bottom: 3px; }
+    .record pre, .radar-box pre {
+      font: 10px/1.4 'JetBrains Mono', monospace;
+      max-height: 16rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #050812;
+      padding: 4px;
+    }
+    .metrics-grid { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); }
+    .metric-val, .strike-pill, .source { overflow-wrap: anywhere; }
+    .source { font-size: 10px; color: var(--text-muted); }
+    .bot-card[hidden], .no-bots-empty[hidden] { display: none; }
+    .grid-bots { grid-auto-rows: minmax(260px, 1fr); }
+    main { overflow: auto; }
+    .clock-time { min-width: 12ch; }
+    #bot-dropdown-menu { left: auto; right: 0; max-height: 50vh; overflow: auto; }
+    @media (max-width: 1020px), (max-height: 600px) {
+      header { height: auto; min-height: 38px; padding-block: 5px; }
+      .header-container, .controls-section, .market-ticker-bar { flex-wrap: wrap; }
+      .market-ticker-bar { height: auto; min-height: 22px; gap: 3px 12px; padding-block: 3px; }
+      .grid-bots.layout-3x2, .grid-bots.layout-4x2 {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+        grid-template-rows: none;
+        grid-auto-rows: minmax(260px, auto);
+        height: auto;
+      }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <header>
-      <div>
-        <h1>Bot activity</h1>
-        <p class="muted">Read-only view of each bot’s reported activity</p>
+  <header>
+    <div class="header-container">
+      <div class="brand-section">
+        <div class="brand-logo mono">⚡ ALL TRADE</div>
+        <h1 class="brand-title">Multi-Bot Arena</h1>
+        <div class="status-pill mono">BOT REPORTS</div>
       </div>
-      <p id="status" class="muted" role="status">Checking bot reports…</p>
-    </header>
-    <div id="bots"></div>
+      <div class="controls-section" aria-describedby="control-scope">
+        <div class="wallet-control-box">
+          <label for="common-wallet-input">Starting Wallet</label>
+          <span class="ticker-label" aria-hidden="true">₹</span>
+          <input type="number" id="common-wallet-input" class="wallet-input mono" placeholder="—" disabled>
+          <button type="button" class="btn-update-wallet" disabled>Set Wallet</button>
+        </div>
+        <button type="button" class="btn-toggle-all mono" disabled>⚡ Start / Stop All</button>
+        <button type="button" class="btn-toggle-all mono" style="border-color: var(--accent-cyan); color: var(--accent-cyan);" disabled>🔄 Restart</button>
+        <div class="mode-selector-box">
+          <button type="button" id="btn-mode-live" class="btn-mode-tab live-active" title="Refresh standalone bot reports">● Live</button>
+          <button type="button" class="btn-mode-tab" disabled>▶ Replay ▾</button>
+        </div>
+        <div class="dropdown" id="bot-dropdown">
+          <button type="button" class="dropdown-btn" id="bot-dropdown-button" aria-controls="bot-dropdown-menu" aria-expanded="false">
+            <span id="dropdown-status-label">🤖 Visible Bots</span>
+            <span aria-hidden="true">▼</span>
+          </button>
+          <div class="dropdown-menu" id="bot-dropdown-menu"></div>
+        </div>
+        <button type="button" class="btn-kill-all mono" disabled>🛑 KILL ALL</button>
+        <div class="clock-box">
+          <span class="clock-label">IST</span>
+          <time class="clock-time mono" id="live-clock"></time>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="market-ticker-bar">
+    <div class="ticker-group">
+      <span id="status" class="ticker-val mono" role="status">Checking bot reports…</span>
+    </div>
+    <span class="ticker-label" id="control-scope">Standalone reports · Trading controls are available in the legacy paper arena</span>
+  </div>
+  <main aria-label="Standalone bot reports">
+    <div id="bots" class="grid-bots layout-3x2">
+      <div id="no-bots" class="no-bots-empty" hidden>No cards visible. Select bots in the Visible Bots menu.</div>
+    </div>
   </main>
   <script>
     const grid = document.getElementById('bots');
     const status = document.getElementById('status');
     const cards = new Map();
-    const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+    const visibility = new Map();
+    const dropdown = document.getElementById('bot-dropdown');
+    const dropdownButton = document.getElementById('bot-dropdown-button');
+    const menu = document.getElementById('bot-dropdown-menu');
+    const number = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+    const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+    const clock = document.getElementById('live-clock');
+    const reportTimeFormat = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium',
+    });
+    const clockFormat = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      fractionalSecondDigits: 3, hourCycle: 'h23',
+    });
     const availability = {
       missing: 'No bot report yet',
       unreadable: 'Report temporarily unavailable',
@@ -73,15 +138,15 @@
     function time(value) {
       if (!present(value)) return 'Not reported';
       const parsed = new Date(value);
-      return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+      return Number.isNaN(parsed.getTime()) ? String(value) : `${reportTimeFormat.format(parsed)} IST`;
     }
 
     function metrics(entries) {
-      const list = node('dl');
+      const list = node('dl', undefined, 'metrics-grid mono');
       for (const [label, value] of entries) {
         if (!present(value)) continue;
-        const item = node('div');
-        item.append(node('dt', label), node('dd', display(value)));
+        const item = node('div', undefined, 'metric-cell');
+        item.append(node('dt', label, 'metric-title'), node('dd', display(value), 'metric-val'));
         list.append(item);
       }
       return list;
@@ -113,12 +178,49 @@
           ['Exited', present(record.exited) ? time(record.exited) : null],
           ['Reason', record.reason],
         ];
-        const item = node('div', undefined, 'record');
-        const raw = details(`${key}-${id}-${index}`, 'Reported fields', expanded, 'muted');
+        const item = node('div', undefined, 'record position-box');
+        const header = node('div', undefined, 'position-header');
+        const kind = String(record.kind ?? '').toLowerCase();
+        const strikeClass = kind === 'ce' || kind === 'pe' ? ` ${kind}` : '';
+        header.append(node('strong', label, `strike-pill mono${strikeClass}`));
+        const raw = details(`${key}-${id}-${index}`, 'Reported fields', expanded);
         raw.append(node('pre', JSON.stringify(record, null, 2)));
-        item.append(node('strong', label), metrics(fields), raw);
+        item.append(header, metrics(fields), raw);
         container.append(item);
       }
+    }
+
+    function pnlBox(label, value, secondary, className) {
+      const box = node('div', undefined, `pnl-box ${className}`);
+      const known = Number.isFinite(value);
+      const color = !known || value === 0 ? 'val-neutral' : value > 0 ? 'val-positive' : 'val-negative';
+      box.append(node('span', label, 'pnl-label'), node('span', known ? currency.format(value) : '—', `pnl-amount mono ${color}`));
+      if (secondary) box.append(node('span', secondary, 'pnl-sub mono val-neutral'));
+      return box;
+    }
+
+    function totalPnl(records, getPnl) {
+      const values = records.map(getPnl);
+      return values.every(Number.isFinite) ? values.reduce((total, value) => total + value, 0) : null;
+    }
+
+    function paperControls(bot) {
+      const actions = node('div', undefined, 'header-actions');
+      actions.title = 'Available in the legacy paper arena';
+      for (const [label, css] of [['🔄 RST', 'btn-bot-restart'], ['🛑 KILL', 'btn-bot-kill']]) {
+        const button = node('button', label, `${css} mono`);
+        button.type = 'button';
+        button.disabled = true;
+        actions.append(button);
+      }
+      const power = node('label', undefined, 'switch');
+      const toggle = node('input');
+      toggle.type = 'checkbox';
+      toggle.disabled = true;
+      toggle.setAttribute('aria-label', `Enable or disable ${bot.name} in the legacy paper arena`);
+      power.append(toggle, node('span', undefined, 'slider'));
+      actions.append(power);
+      return actions;
     }
 
     function renderCard(bot) {
@@ -126,52 +228,128 @@
       const signature = JSON.stringify(bot);
       if (current?.signature === signature) return;
       const expanded = new Set(Array.from(current?.element.querySelectorAll('details[open]') ?? [], item => item.dataset.key));
-      const card = node('article');
+      const card = node('article', undefined, 'bot-card');
       card.dataset.availability = bot.availability;
-      const heading = node('div', undefined, 'card-heading');
-      heading.append(node('h2', bot.name), node('span', availability[bot.availability], 'pill'));
-      card.append(heading);
+      const heading = node('div', undefined, 'card-header');
+      const identity = node('div', undefined, 'bot-identity');
+      const nameRow = node('div', undefined, 'bot-name-row');
+      const badge = { reported: 'badge-scanning', missing: 'badge-stopped', unreadable: 'badge-lock' };
+      nameRow.append(node('h2', bot.name, 'bot-title'),
+        node('span', availability[bot.availability], `bot-badge mono ${badge[bot.availability]}`));
+      identity.append(nameRow);
+      heading.append(identity, paperControls(bot));
+      const body = node('div', undefined, 'card-body');
+      card.append(heading, body);
       if (bot.availability === 'reported') {
-        card.append(node('p', `Last bot report · ${time(bot.updated_at)}`, 'muted report'));
-        card.append(metrics([['Session', bot.day], ['Bot status', bot.status], ['Cash', bot.cash], ['Equity', bot.equity]]));
+        const hero = node('div', undefined, 'pnl-hero-row');
+        hero.append(pnlBox('Active P/L', totalPnl(bot.positions, position => position.current_pnl ?? position.unrealized_pnl),
+          `${bot.positions.length} reported positions`, 'current-trade'));
+        hero.append(pnlBox('Reported trade P/L', totalPnl(bot.trades, trade => trade.net_pnl),
+          `${bot.trades.length} reported trades`, 'day-total'));
+        body.append(hero, node('p', `Last bot report · ${time(bot.updated_at)}`, 'report-line mono'));
+        const fields = metrics([['Session', bot.day], ['Bot status', bot.status], ['Cash', bot.cash], ['Equity', bot.equity]]);
+        if (fields.children.length) body.append(fields);
         if (present(bot.last_decision) || present(bot.pending)) {
           const decision = bot.last_decision;
           const label = decision?.reason ?? (typeof decision === 'string' ? decision : 'Latest reported decision');
-          const detail = details('decision', label, expanded, 'section');
+          const detail = details('decision', label, expanded, 'radar-box');
+          detail.firstElementChild.className = 'radar-title';
           detail.append(node('pre', JSON.stringify({ last_decision: decision, pending: bot.pending }, null, 2)));
-          card.append(detail);
+          body.append(detail);
         }
-        const positions = node('section', undefined, 'section');
-        positions.append(node('h3', 'Reported positions'));
+        const positions = node('section');
+        positions.append(node('h3', 'Reported positions', 'report-heading'));
         if (bot.positions.length) recordList('position', bot.positions, expanded, positions);
-        else positions.append(node('p', 'No position reported', 'muted'));
-        card.append(positions);
-        const trades = details('trades', `Trade history · ${bot.trades.length}`, expanded, 'section');
+        else positions.append(node('p', 'No position reported', 'report-line'));
+        body.append(positions);
+        const trades = details('trades', `Trade history · ${bot.trades.length}`, expanded, 'trades-history-drawer');
+        trades.firstElementChild.className = 'drawer-toggle';
         recordList('trade', bot.trades, expanded, trades);
-        card.append(trades);
+        body.append(trades);
       }
-      const source = details('source', 'State file', expanded, 'section source');
+      const source = details('source', 'State file', expanded, 'source');
       source.append(node('p', bot.source));
-      card.append(source);
+      body.append(source);
+      card.hidden = visibility.get(bot.id)?.checked === false;
+      const scroll = current?.element.querySelector('.card-body').scrollTop ?? 0;
       if (current) current.element.replaceWith(card);
       else grid.append(card);
+      body.scrollTop = scroll;
       cards.set(bot.id, { element: card, signature });
     }
 
+    function updateVisibility() {
+      let count = 0;
+      for (const [id, bot] of cards) {
+        const shown = visibility.get(id).checked;
+        bot.element.hidden = !shown;
+        if (shown) count++;
+      }
+      grid.classList.toggle('layout-3x2', count <= 6);
+      grid.classList.toggle('layout-4x2', count > 6);
+      document.getElementById('no-bots').hidden = count !== 0;
+      document.getElementById('dropdown-status-label').textContent = `🤖 Visible Bots (${count}/${cards.size})`;
+    }
+
+    function syncVisibility(bot) {
+      let checkbox = visibility.get(bot.id);
+      if (!checkbox) {
+        const label = node('label', undefined, 'dropdown-item');
+        checkbox = node('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = true;
+        checkbox.addEventListener('change', updateVisibility);
+        label.append(checkbox, node('span'));
+        menu.append(label);
+        visibility.set(bot.id, checkbox);
+      }
+      checkbox.nextElementSibling.textContent = bot.name;
+    }
+
+    function setDropdown(open) {
+      dropdown.classList.toggle('open', open);
+      dropdownButton.setAttribute('aria-expanded', String(open));
+    }
+
+    dropdownButton.addEventListener('click', () => setDropdown(!dropdown.classList.contains('open')));
+    document.addEventListener('click', event => {
+      if (!dropdown.contains(event.target)) setDropdown(false);
+    });
+    dropdown.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && dropdown.classList.contains('open')) {
+        setDropdown(false);
+        dropdownButton.focus();
+      }
+    });
+
+    let refreshTimer;
+    let refreshing = false;
     async function refresh() {
+      if (refreshing) return;
+      window.clearTimeout(refreshTimer);
+      refreshing = true;
       try {
         const response = await fetch('/api/state', { cache: 'no-store' });
         if (!response.ok) throw new Error('State check failed');
         const state = await response.json();
-        for (const bot of state.bots) renderCard(bot);
+        for (const bot of state.bots) {
+          syncVisibility(bot);
+          renderCard(bot);
+        }
+        updateVisibility();
         status.textContent = `Files checked · ${time(state.checked_at)}`;
       } catch {
         status.textContent = 'Unable to refresh bot reports. Showing last loaded view.';
       } finally {
-        window.setTimeout(refresh, 4000);
+        refreshing = false;
+        refreshTimer = window.setTimeout(refresh, 4000);
       }
     }
 
+    document.getElementById('btn-mode-live').addEventListener('click', refresh);
+    const updateClock = () => { clock.textContent = clockFormat.format(new Date()); };
+    updateClock();
+    window.setInterval(updateClock, 100);
     refresh();
   </script>
 </body>

@@ -545,9 +545,13 @@ class TestAllTradeUI(unittest.TestCase):
 
             # Verify dynamic 3x2 / 4x2 grid CSS, OFF-hiding logic, and individual restart function exist in UI
             html = requests.get(f"{base_url}/", timeout=3).text
-            self.assertIn(".grid-bots.layout-3x2", html)
-            self.assertIn(".grid-bots.layout-4x2", html)
-            self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr))", html)
+            self.assertIn('href="/static/arena.css"', html)
+            stylesheet = requests.get(f"{base_url}/static/arena.css", timeout=3)
+            self.assertEqual(stylesheet.status_code, 200)
+            self.assertIn("text/css", stylesheet.headers["Content-Type"])
+            self.assertIn(".grid-bots.layout-3x2", stylesheet.text)
+            self.assertIn(".grid-bots.layout-4x2", stylesheet.text)
+            self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr))", stylesheet.text)
             self.assertIn("syncBotsGrid(", html)
             self.assertIn("orderedBots.filter(b => b.enabled)", html)
             self.assertIn("resetBot(", html)

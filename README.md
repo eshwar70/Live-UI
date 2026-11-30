@@ -12,6 +12,12 @@ You can also double-click `Run_ALL_Trade_UI.command`. The viewer listens at
 [http://127.0.0.1:8888](http://127.0.0.1:8888). If a legacy session is still using
 that port, start the viewer on another port with `./all_trade_ui/start_ui.sh --port 8889`.
 
+The viewer uses the arena layout and IST clock. **Live** refreshes the reports
+immediately, and **Visible Bots** shows or hides cards in your browser. The
+wallet, replay, start/stop, reset, kill and bot power controls are available
+when you launch the separate paper arena with `--legacy-arena`. The viewer
+shows those controls disabled.
+
 ## Bot state files
 
 Four standalone paper runners publish `practice_state.json` directly. Run the
