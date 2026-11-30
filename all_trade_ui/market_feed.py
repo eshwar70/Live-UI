@@ -96,6 +96,7 @@ class MarketFeed:
         self.expiry_label: str = self._format_expiry_label(self.active_expiry)
         self.expiry_dte: int = max(1, (date.fromisoformat(self.active_expiry) - datetime.now(IST).date()).days)
         self._contracts: List[dict] = []
+        self._contract_meta: Dict[str, dict] = {}
         self.key_to_option: Dict[str, Tuple[int, str]] = {}
         self.option_chain: Dict[Tuple[int, str], dict] = {}
         self._last_expiry_refresh: Optional[str] = None
@@ -309,6 +310,8 @@ class MarketFeed:
                         self.expiry_label = self._format_expiry_label(active_exp)
                         self.expiry_dte = max(1, (date.fromisoformat(active_exp) - today_dt).days)
                         self.key_to_option = k2o
+                        self._contract_meta = {c["instrument_key"]: c for c in contracts
+                                               if c.get("instrument_key") in k2o}
                         self._last_expiry_refresh = today_s
                     logger.info("Active Upstox Nifty Expiry resolved: %s (%s, %dd, %d contracts)", self.active_expiry, self.expiry_label, self.expiry_dte, len(k2o))
                     return
@@ -354,6 +357,10 @@ class MarketFeed:
                             }
                 if chain_map:
                     with self._lock:
+                        for symbol, item in chain_map.items():
+                            previous = self.option_chain.get(symbol, {})
+                            if previous.get("key") == item["key"] and previous.get("research_quote"):
+                                item["research_quote"] = previous["research_quote"]
                         self.option_chain.update(chain_map)
         except Exception as e:
             logger.warning("Option chain poll retry: %s", e)
@@ -627,7 +634,7 @@ class MarketFeed:
                 bid = float(depth[0].get("bidP") or ltp) if depth else ltp
                 ask = float(depth[0].get("askP") or ltp) if depth else ltp
                 delta = round(float(greeks.get("delta") or 0.0), 3)
-                raw_iv = float(mff.get("iv") or 0.0)
+                raw_iv = float(mff.get("iv") or greeks.get("iv") or 0.0)
                 iv_pct = round(raw_iv * 100.0 if 0.0 < raw_iv < 5.0 else raw_iv, 2)
 
                 if ltp > 0 or bid > 0:
@@ -646,6 +653,22 @@ class MarketFeed:
                         "oi": int(mff.get("oi") or existing.get("oi", 0)),
                         "volume": int(mff.get("vtt") or existing.get("volume", 0)),
                     }
+                    # The Mixed worker only consumes timestamped, sized depth from WS.
+                    contract = self._contract_meta.get(key, {})
+                    try:
+                        quote_time = datetime.fromtimestamp(int(data_dict["currentTs"]) / 1000, IST).isoformat()
+                        trade_time = datetime.fromtimestamp(int(ltpc["ltt"]) / 1000, IST).isoformat()
+                        top = depth[0]
+                        self.option_chain[(strike, kind)]["research_quote"] = {
+                            "key": key, "expiry": contract["expiry"], "lot": int(contract["lot_size"]),
+                            "tick": float(contract["tick_size"]) / 100,
+                            "bid": float(top["bidP"]), "ask": float(top["askP"]),
+                            "bid_qty": int(top["bidQ"]), "ask_qty": int(top["askQ"]),
+                            "quote_time": quote_time, "last_trade_time": trade_time,
+                            "greeks_time": quote_time, "iv": iv_pct, "delta": delta, "ltp": ltp,
+                        }
+                    except (KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
+                        pass
                     updated_any = True
 
             if updated_any:
@@ -799,6 +822,8 @@ class MarketFeed:
                                     "oi": int(q.get("oi") or existing.get("oi", 0)),
                                     "volume": int(q.get("volume") or existing.get("volume", 0)),
                                 }
+                                if existing.get("key") == tok and existing.get("research_quote"):
+                                    self.option_chain[(strike, kind)]["research_quote"] = existing["research_quote"]
 
                         self.last_updated = now_dt.strftime("%H:%M:%S.%f")[:-3]
                         if self.is_market_open and self.spot > 0:
@@ -1080,6 +1105,20 @@ class MarketFeed:
             dte = self.expiry_dte
             chain_snap = {f"{k[0]}_{k[1]}": dict(v) for k, v in self.option_chain.items()}
 
+        now = datetime.now(IST)
+        completed = []
+        if not self.simulation_mode:
+            minute_start = now.replace(second=0, microsecond=0)
+            for bar in self.today_candles:
+                try:
+                    bar_time = datetime.fromisoformat(bar["timestamp"])
+                    if bar_time.tzinfo is None:
+                        bar_time = bar_time.replace(tzinfo=IST)
+                    if bar_time < minute_start:
+                        completed.append(dict(bar))
+                except (KeyError, TypeError, ValueError):
+                    continue
+
         return {
             "spot": self.spot,
             "vix": self.vix,
@@ -1097,6 +1136,7 @@ class MarketFeed:
             "expiry_dte": dte,
             "feed_source": self.feed_source,
             "option_chain": chain_snap,
+            "completed_bars": completed,
             "last_updated": self.last_updated or datetime.now(IST).strftime("%H:%M:%S"),
             "features": dict(self.features),
         }

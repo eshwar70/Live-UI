@@ -9,9 +9,10 @@ A real-time multi-bot Nifty 50 options paper-trading arena powered by Upstox Web
 | 1 | `winner_51` | **Winner 51** | `Chennai_WideRunner_32 [g]` |
 | 2 | `bot_51_1` | **51.1** | `Uncapped Profit Runner` |
 | 3 | `chad_25` | **Chad 25** | `Chandelier Compounding 4L` |
-| 4 | `chandler_runer` | **Chandler Runner** | `Chandelier Wide-Target` |
-| 5 | `live_trading_bot` | **Live Trading Bot** | `Gravitas Capital Shield` |
-| 6 | `champion_omega` | **Champion Omega** | `Apex Omega Prime [0.4-omega]` (VIX-tier + Profit Ratchet) |
+| 4 | `live_trading_bot` | **Live Trading Bot** | `Gravitas Capital Shield` |
+| 5 | `champion_omega` | **Champion Omega** | `Apex Omega Prime [0.4-omega]` (VIX-tier + Profit Ratchet) |
+| 6 | `shock_adaptive_lock` | **Shock Adaptive Lock** | Adaptive Lock |
+| 7 | `new_mixed_bot` | **New Mixed Bot** | 51.1 Mixed v2 with nine scenario policies |
 
 ## Key Features
 
@@ -41,6 +42,17 @@ A real-time multi-bot Nifty 50 options paper-trading arena powered by Upstox Web
    python3 -m all_trade_ui.run --port 8888
    ```
    Open [http://localhost:8888](http://localhost:8888) in your browser.
+
+## New Mixed Bot
+
+Set `MIXED_BOT_ROOT` to the [published New Mixed Bot folder](https://github.com/eshwar70/antigravity/tree/1da660b86aacaf16ca77e7e55e4ac8bebc2d7410/new%20mixed%20bot)
+in a local Antigravity checkout. A sibling checkout named `antigravity-publish`
+is discovered automatically. The bot starts off in a fresh session and uses
+current, sized WebSocket option quotes for its paper executions. For options
+scenario testing, use the published bot's offline replay.
+
+Start a localhost preview with every bot off and a separate in-memory session
+using `python -m all_trade_ui.run --review --port 8888`.
 
 ## Adding New Bots (`bots/`)
 

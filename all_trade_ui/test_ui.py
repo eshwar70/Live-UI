@@ -83,20 +83,21 @@ class TestAllTradeUI(unittest.TestCase):
         self.assertIn("data", data)
         print(f"✓ Upstox API Token Verified. Market Status: {data['data'].get('status')}")
 
-    def test_02_five_bots_initialized(self):
-        """Verify all 6 arena bots are loaded with exact required initial states."""
-        expected_bots = ["winner_51", "bot_51_1", "chad_25", "chandler_runer", "live_trading_bot", "champion_omega"]
+    def test_02_arena_bots_initialized(self):
+        """Verify all seven arena bots and their initial states."""
+        expected_bots = ["winner_51", "bot_51_1", "chad_25", "live_trading_bot", "champion_omega",
+                         "shock_adaptive_lock", "new_mixed_bot"]
         state = self.hub.get_state(self.feed.get_snapshot())
         bots = state.get("bots", {})
         
-        self.assertEqual(len(bots), 6, f"Expected 6 bots, found {len(bots)}")
+        self.assertEqual(set(bots), set(expected_bots))
         for b_id in expected_bots:
             self.assertIn(b_id, bots, f"Missing bot: {b_id}")
             b = bots[b_id]
             self.assertEqual(b["initial_wallet"], 50000.0)
             self.assertEqual(b["wallet"], 50000.0)
             self.assertEqual(b["day_pnl"], 0.0)
-            self.assertTrue(b["enabled"])
+            self.assertEqual(b["enabled"], b_id != "new_mixed_bot")
             self.assertIn("radar", b)
             self.assertIn("targeted_option", b["radar"])
             print(f"✓ Bot Initialized: {b['name']} ({b['family']}) | Wallet: Rs {b['wallet']:,.2f}")
@@ -413,7 +414,7 @@ class TestAllTradeUI(unittest.TestCase):
         try:
             # 1. All ON bots have live individual worker scripts running
             for bot in gated_hub.bots.values():
-                self.assertTrue(bot.is_script_alive(), f"{bot.bot_id} script should be running when ON")
+                self.assertEqual(bot.is_script_alive(), bot.enabled)
 
             # 2. Turning OFF one bot terminates its worker immediately and stops feeding it signals
             gated_hub.toggle_bot("bot_51_1", False)
@@ -441,7 +442,7 @@ class TestAllTradeUI(unittest.TestCase):
             self.assertEqual(off_bot.status, "STOPPED")
 
             # 3. Turning OFF an IN_TRADE bot cleanly closes position & terminates script
-            ch_bot = gated_hub.bots["chandler_runer"]
+            ch_bot = gated_hub.bots["chad_25"]
             if not ch_bot.current_trade:
                 ch_bot.current_trade = {
                     "trade_id": "T_TERM", "strike": "NIFTY 25800 CE", "strike_val": 25800,
@@ -450,7 +451,7 @@ class TestAllTradeUI(unittest.TestCase):
                     "stop_loss": 180.0, "trailing_sl": 180.0, "current_pnl": 1300.0,
                     "current_pnl_pct": 5.0, "entered_at": "10:00:00", "exit_price": None, "exit_reason": None,
                 }
-            gated_hub.toggle_bot("chandler_runer", False)
+            gated_hub.toggle_bot("chad_25", False)
             self.assertIsNone(ch_bot.current_trade)
             self.assertFalse(ch_bot.is_script_alive())
             self.assertEqual(ch_bot.status, "STOPPED")
@@ -599,7 +600,7 @@ class TestAllTradeUI(unittest.TestCase):
                 # Dynamically add 2 custom bots (>6 bots total -> 4x2 layout)
                 hub.add_bot("custom_bot_6", "Scalper 6", "Custom Alpha", {"target_fraction": 0.4, "stop_fraction": 0.1}, enabled=True)
                 hub.add_bot("custom_bot_7", "Trend 7", "Custom Beta", {"target_fraction": 0.5, "stop_fraction": 0.1}, enabled=True)
-                self.assertEqual(len(hub.bots), 8)
+                self.assertEqual(len(hub.bots), 9)
                 self.assertTrue(hub.bots["custom_bot_6"].is_script_alive())
                 self.assertTrue(hub.bots["custom_bot_7"].is_script_alive())
 
@@ -828,7 +829,7 @@ class TestAllTradeUI(unittest.TestCase):
             self.assertFalse(hub.bots["beta_paused"].enabled)
             self.assertEqual(hub.bots["beta_paused"].status, "STOPPED")
             snap = hub.get_state({})
-            self.assertEqual(len(snap["bots"]), 8)
+            self.assertEqual(len(snap["bots"]), 9)
             print("✓ Drop-in bots/ JSON Auto-Loader & Layout Scaling Verified.")
         finally:
             hub.shutdown()

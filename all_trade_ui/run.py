@@ -2,7 +2,7 @@
 """Launcher for ALL Trade UI Live Paper Trading System.
 
 Usage:
-    python3 -m all_trade_ui.run [--port 8888] [--no-browser]
+    python3 -m all_trade_ui.run [--port 8888] [--no-browser] [--review]
 """
 import argparse
 from pathlib import Path
@@ -22,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description="ALL Trade UI — Live Multi-Bot System")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port to bind server (default: 8888)")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open browser")
+    parser.add_argument("--review", action="store_true", help="Start off on localhost with a fresh paper session")
     args = parser.parse_args()
 
     url = f"http://localhost:{args.port}"
@@ -29,7 +30,7 @@ def main():
     print("\n=======================================================")
     print("  ⚡ ALL TRADE UI — LIVE PAPER TRADING ARENA")
     print("=======================================================")
-    print("  - Built-in Bots     : Winner 51, 51.1, Chad 25, Live Trading Bot, Champion Omega")
+    print("  - Built-in Bots     : Winner 51, 51.1, Chad 25, Live Trading Bot, Champion Omega, New Mixed Bot")
     print("  - Drop-in Folder    : bots/*.json (auto-loaded at startup)")
     print(f"  - Upstox Token Feed : {token_status}")
     print(f"  - Starting Wallet   : Rs {DEFAULT_INITIAL_WALLET:,.2f} (Configurable via UI)")
@@ -42,7 +43,7 @@ def main():
             webbrowser.open(url)
         threading.Thread(target=open_b, daemon=True).start()
 
-    run_server(args.port)
+    run_server(args.port, review=args.review)
 
 
 if __name__ == "__main__":

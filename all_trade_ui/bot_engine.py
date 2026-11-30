@@ -640,6 +640,10 @@ class SingleBot:
         return exited_trade
 
 
+RETIRED_BOT_IDS = frozenset({"chandler_runer", "champion_of_50"})
+MIXED_BOT_ID = "new_mixed_bot"
+
+
 class BotEngineHub:
     """Master controller managing all concurrent bots, archives, and replay isolation."""
 
@@ -650,13 +654,17 @@ class BotEngineHub:
         on_active_bots_changed: Optional[Callable[[Dict[str, Any]], None]] = None,
         archive_root: Optional[Path] = None,
         bots_dir: Optional[Path] = None,
+        start_paused: bool = False,
     ):
+        from .mixed_bot import MixedBot
+
         self.initial_wallet = initial_wallet
         self.state_file = Path(state_file) if state_file else None
         self.archive_root = Path(archive_root) if archive_root else BASE_DIR.parent
         self.bots_dir = Path(bots_dir) if bots_dir else (BASE_DIR.parent / "bots")
         self._on_active_bots_changed = on_active_bots_changed
         self.bots: Dict[str, SingleBot] = {}
+        self.retired_bots: Dict[str, dict] = {}
         self.day_events: List[Dict[str, Any]] = []
         self.in_replay_mode: bool = False
         self._live_session_backup: Optional[Dict[str, Any]] = None
@@ -665,11 +673,14 @@ class BotEngineHub:
         self._persist_lock = threading.Lock()
         self._init_bots()
         self._load_dropin_bots()
+        self.bots[MIXED_BOT_ID] = MixedBot(self.initial_wallet)
         self.load_state()
         for bot in self.bots.values():
+            if start_paused:
+                bot.enabled = False
             if bot.enabled:
                 bot.start()
-            else:
+            elif not bot.current_trade:
                 bot.terminate("INIT_STOPPED")
         self._notify_feed_requirements()
 
@@ -695,6 +706,8 @@ class BotEngineHub:
         enabled: bool = True,
     ) -> SingleBot:
         """Dynamically add a bot beyond the initial 5 (UI automatically switches >6 to 4x2)."""
+        if bot_id in RETIRED_BOT_IDS or bot_id == MIXED_BOT_ID:
+            raise ValueError(f"Bot ID {bot_id} is reserved")
         with self._lock:
             if bot_id in self.bots:
                 bot = self.bots[bot_id]
@@ -728,16 +741,19 @@ class BotEngineHub:
                 and b.status not in ("DAILY_LOCK", "DAILY_LOSS_LIMIT", "MAX_TRADES_MET", "KILLED")
                 for b in self.bots.values()
             )
-            open_opts = [
-                (int(b.current_trade["strike_val"]), b.current_trade["kind"])
-                for b in self.bots.values()
-                if b.enabled and b.current_trade is not None
-            ]
+            open_opts = set()
+            for bot in self.bots.values():
+                if not bot.enabled:
+                    continue
+                if trade := bot.current_trade:
+                    open_opts.update((int(leg["strike_val"]), leg["kind"])
+                                     for leg in trade.get("basket_legs") or (trade,))
+                open_opts.update(getattr(bot, "pending_option_keys", ()))
             return {
                 "enabled_bots": enabled_bots,
                 "active_count": len(enabled_bots),
                 "need_scanning_quotes": need_scanning,
-                "open_option_keys": open_opts,
+                "open_option_keys": sorted(open_opts),
             }
 
     def _notify_feed_requirements(self):
@@ -772,6 +788,8 @@ class BotEngineHub:
             with bot._state_lock:
                 if bot._worker_thread is t:
                     bot._worker_thread = None
+            if bot.bot_id == MIXED_BOT_ID:
+                bot.close_worker()
 
     def _write_state_file(self, target_path: Path, serialized: str):
         with self._persist_lock:
@@ -791,6 +809,7 @@ class BotEngineHub:
                 "date": datetime.now(IST).strftime("%Y-%m-%d"),
                 "initial_wallet": self.initial_wallet,
                 "day_events": copy.deepcopy(self.day_events[-1000:]),
+                "retired_bots": copy.deepcopy(self.retired_bots),
                 "bots": {
                     b_id: {
                         "name": bot.name,
@@ -829,15 +848,18 @@ class BotEngineHub:
             return
         try:
             data = json.loads(self.state_file.read_text(encoding="utf-8"))
+            self.retired_bots = data.get("retired_bots", {})
+            saved_bots = data.get("bots", {})
+            for b_id in RETIRED_BOT_IDS.intersection(saved_bots):
+                self.retired_bots[b_id] = {"date": data.get("date"), "state": saved_bots[b_id]}
             today_s = datetime.now(IST).strftime("%Y-%m-%d")
             if data.get("date") != today_s:
                 return
             if "initial_wallet" in data:
                 self.initial_wallet = float(data["initial_wallet"])
             self.day_events = data.get("day_events", [])
-            saved_bots = data.get("bots", {})
             for b_id, sb in saved_bots.items():
-                if b_id == "champion_of_50":
+                if b_id in RETIRED_BOT_IDS:
                     continue
                 if b_id not in self.bots and isinstance(sb, dict) and sb.get("cfg"):
                     self.bots[b_id] = SingleBot(
@@ -1101,7 +1123,8 @@ class BotEngineHub:
                     continue
                 bot_id = str(item.get("bot_id", "")).strip()
                 cfg = item.get("cfg")
-                if not bot_id or bot_id in self.bots or not isinstance(cfg, dict):
+                if (not bot_id or bot_id in self.bots or bot_id in RETIRED_BOT_IDS
+                        or bot_id == MIXED_BOT_ID or not isinstance(cfg, dict)):
                     continue
                 name = str(item.get("name") or bot_id)
                 family = str(item.get("family") or "Custom Drop-In")
@@ -1134,8 +1157,9 @@ class BotEngineHub:
             if target:
                 bot.start()
             else:
-                bot.terminate("BOT_TERMINATED")
-            self._record_event(bot_id, "BOT_ON" if target else "BOT_OFF", {"status": bot.status})
+                stopped = bot.terminate("BOT_TERMINATED") is not False
+            event = "BOT_ON" if target else "BOT_OFF" if stopped else "BOT_STOP_DEFERRED"
+            self._record_event(bot_id, event, {"status": bot.status})
             self.save_state()
             new_state = bot.enabled
         self._notify_feed_requirements()
@@ -1172,7 +1196,8 @@ class BotEngineHub:
         with bot._state_lock:
             if archive_prior and not self.in_replay_mode:
                 if bot.current_trade:
-                    bot.force_exit_trade(f"{reason}_SQUAREOFF")
+                    if bot.force_exit_trade(f"{reason}_SQUAREOFF") is None:
+                        return False
                 had_prior = (
                     bot.trade_count > 0
                     or len(bot.trades_history) > 0
@@ -1239,6 +1264,7 @@ class BotEngineHub:
                     else "Bot script terminated. Zero market data / access code spent."
                 ),
             }
+        return True
 
     def reset_bot(self, bot_id: str) -> bool:
         """Reset one individual bot back to fresh initial wallet, 0 trades, and active script."""
@@ -1246,7 +1272,8 @@ class BotEngineHub:
             bot = self.bots.get(bot_id)
             if not bot:
                 return False
-            self._reset_single_bot_locked(bot, reason="INDIVIDUAL_RESET")
+            if not self._reset_single_bot_locked(bot, reason="INDIVIDUAL_RESET"):
+                return False
             self.save_state()
             logger.info("Reset individual bot [%s] to fresh initial wallet Rs %.2f", bot.name, self.initial_wallet)
         self._notify_feed_requirements()
@@ -1255,11 +1282,9 @@ class BotEngineHub:
     def reset_bots(self) -> int:
         """Reset all bots to fresh initial session state with clean wallet and 0 trades."""
         with self._lock:
-            for bot in self.bots.values():
-                self._reset_single_bot_locked(bot, reason="RESET_ALL")
+            n_bots = sum(self._reset_single_bot_locked(bot, reason="RESET_ALL") for bot in self.bots.values())
             self.save_state()
             logger.info("Reset all %d bots to fresh initial wallet Rs %.2f", len(self.bots), self.initial_wallet)
-            n_bots = len(self.bots)
         self._notify_feed_requirements()
         return n_bots
 
@@ -1352,7 +1377,8 @@ class BotEngineHub:
                 return False
             with bot._state_lock:
                 if bot.current_trade:
-                    bot.force_exit_trade("MANUAL_KILL_SWITCH")
+                    if bot.force_exit_trade("MANUAL_KILL_SWITCH") is None:
+                        return False
                     logger.warning("Kill switch triggered for %s. Position squared off.", bot.name)
                 else:
                     bot.status = "KILLED"
@@ -1368,7 +1394,8 @@ class BotEngineHub:
             for bot in self.bots.values():
                 with bot._state_lock:
                     if bot.current_trade:
-                        bot.force_exit_trade("EMERGENCY_KILL_ALL")
+                        if bot.force_exit_trade("EMERGENCY_KILL_ALL") is None:
+                            continue
                         killed_count += 1
                     bot.status = "KILLED"
             self._record_event("ALL", "EMERGENCY_KILL_ALL", {"killed_count": killed_count})
@@ -1623,7 +1650,7 @@ class BotEngineHub:
 
             # Ensure stopped bots remain terminated and consume ZERO market data
             for bot in stopped_bots:
-                if bot.status != "STOPPED" or bot.is_script_alive():
+                if not bot.current_trade and (bot.status != "STOPPED" or bot.is_script_alive()):
                     bot.terminate("BOT_STOPPED")
 
             spot = market_snapshot.get("spot", 25350.0)
@@ -1709,11 +1736,14 @@ class BotEngineHub:
                     if not bot.is_script_alive():
                         bot.start()
                     prev_trade_ids[bot.bot_id] = bot.current_trade["trade_id"] if bot.current_trade else None
-                    done_ev, changed_box = bot.dispatch_tick(ctx)
+                    bot_ctx = ctx
+                    if bot.bot_id == MIXED_BOT_ID:
+                        bot_ctx = {**ctx, "completed_bars": market_snapshot.get("completed_bars", ())}
+                    done_ev, changed_box = bot.dispatch_tick(bot_ctx)
                     dispatched.append((bot, done_ev, changed_box))
 
-        for _, done_ev, _ in dispatched:
-            done_ev.wait(timeout=0.5)
+        for bot, done_ev, _ in dispatched:
+            done_ev.wait(timeout=2.0 if bot.bot_id == MIXED_BOT_ID else 0.5)
 
         any_changed = any(changed_box[0] for _, _, changed_box in dispatched)
         if any_changed:
@@ -1760,7 +1790,7 @@ class BotEngineHub:
     def get_state(self, market_snapshot: dict) -> dict:
         """Produce full serialized JSON snapshot for frontend."""
         with self._lock:
-            market_ui = {k: v for k, v in market_snapshot.items() if k != "option_chain"}
+            market_ui = {k: v for k, v in market_snapshot.items() if k not in ("option_chain", "completed_bars")}
             is_replay = bool(market_snapshot.get("simulation", False) or self.in_replay_mode)
             bots_data = {}
             for b_id, bot in self.bots.items():

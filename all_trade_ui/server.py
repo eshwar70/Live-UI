@@ -362,7 +362,11 @@ class AllTradeHandler(BaseHTTPRequestHandler):
         if not bot_id:
             self._send_json({"status": "error", "message": "bot_id is required"})
             return
-        self.hub.add_bot(bot_id, name, family, cfg, enabled=enabled)
+        try:
+            self.hub.add_bot(bot_id, name, family, cfg, enabled=enabled)
+        except ValueError as exc:
+            self._send_json({"status": "error", "message": str(exc)})
+            return
         self._sync_publish()
         self._send_json({"status": "ok", "bot_id": bot_id, "total_bots": len(self.hub.bots)})
 
@@ -376,11 +380,15 @@ class AllTradeHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def run_server(port: int = DEFAULT_PORT):
+def run_server(port: int = DEFAULT_PORT, *, review: bool = False):
     TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-    hub = BotEngineHub(initial_wallet=DEFAULT_INITIAL_WALLET, state_file=BASE_DIR / "session_state.json")
+    hub = BotEngineHub(
+        initial_wallet=DEFAULT_INITIAL_WALLET,
+        state_file=None if review else BASE_DIR / "session_state.json",
+        start_paused=review,
+    )
     feed = MarketFeed(enable_ws=True, auto_connect=False)
     hub.set_feed_listener(feed.configure_active_consumers)
     broadcaster = StateBroadcaster(feed, hub)
@@ -391,7 +399,7 @@ def run_server(port: int = DEFAULT_PORT):
     AllTradeHandler.hub = hub
     AllTradeHandler.broadcaster = broadcaster
 
-    server = ThreadedHTTPServer(("0.0.0.0", port), AllTradeHandler)
+    server = ThreadedHTTPServer(("127.0.0.1" if review else "0.0.0.0", port), AllTradeHandler)
     logger.info("ALL Trade UI Server active at http://localhost:%d (WS V3 + Instant SSE Push)", port)
 
     try:
