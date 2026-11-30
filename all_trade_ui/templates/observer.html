@@ -15,7 +15,18 @@
     .bot-name-row { flex-wrap: wrap; }
     .bot-title { white-space: normal; overflow-wrap: anywhere; }
     .report-line { font-size: 10px; color: var(--text-muted); }
-    .report-heading { font-size: 10px; color: var(--text-muted); }
+    .report-heading { font-size: 11px; color: var(--text-main); }
+    .trade-panel { padding: 5px; border: 1px solid var(--border-glow); border-radius: 5px; background: #080e1b; }
+    .trade-panel h3 { margin-bottom: 3px; }
+    .pending-panel { border-color: var(--accent-amber); }
+    .pending-panel h3 { color: var(--accent-amber); }
+    #control-result[hidden] { display: none; }
+    #control-result { height: auto; min-height: 22px; color: var(--accent-cyan); }
+    #paper-dialog { margin: auto; padding: 16px; border: 1px solid var(--border-glow); border-radius: 7px; background: var(--bg-card); color: var(--text-main); }
+    #paper-dialog p, #paper-dialog form { margin-top: 8px; }
+    #paper-link { color: var(--accent-cyan); }
+    .switch:focus-within .slider { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
+    .switch input { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; cursor: pointer; }
     .record + .record { margin-top: 4px; }
     .record summary, .source summary { font-size: 10px; cursor: pointer; overflow-wrap: anywhere; }
     .record .position-header { margin-bottom: 3px; }
@@ -58,17 +69,14 @@
         <div class="status-pill mono">BOT REPORTS</div>
       </div>
       <div class="controls-section" aria-describedby="control-scope">
-        <div class="wallet-control-box">
-          <label for="common-wallet-input">Starting Wallet</label>
-          <span class="ticker-label" aria-hidden="true">₹</span>
-          <input type="number" id="common-wallet-input" class="wallet-input mono" placeholder="—" disabled>
-          <button type="button" class="btn-update-wallet" disabled>Set Wallet</button>
-        </div>
-        <button type="button" class="btn-toggle-all mono" disabled>⚡ Start / Stop All</button>
-        <button type="button" class="btn-toggle-all mono" style="border-color: var(--accent-cyan); color: var(--accent-cyan);" disabled>🔄 Restart</button>
+        <button type="button" class="btn-update-wallet" id="paper-wallet">Set Wallet</button>
+        <button type="button" class="btn-toggle-all mono" data-action="start">⚡ Start All</button>
+        <button type="button" class="btn-toggle-all mono" data-action="stop">⏹ Stop All</button>
+        <button type="button" class="btn-toggle-all mono" data-action="restart" title="Restart running bots and keep their saved state">🔄 Restart</button>
+        <button type="button" class="btn-toggle-all mono" id="paper-reset">Reset</button>
         <div class="mode-selector-box">
           <button type="button" id="btn-mode-live" class="btn-mode-tab live-active" title="Refresh standalone bot reports">● Live</button>
-          <button type="button" class="btn-mode-tab" disabled>▶ Replay ▾</button>
+          <button type="button" class="btn-mode-tab" id="paper-replay">▶ Replay</button>
         </div>
         <div class="dropdown" id="bot-dropdown">
           <button type="button" class="dropdown-btn" id="bot-dropdown-button" aria-controls="bot-dropdown-menu" aria-expanded="false">
@@ -77,7 +85,7 @@
           </button>
           <div class="dropdown-menu" id="bot-dropdown-menu"></div>
         </div>
-        <button type="button" class="btn-kill-all mono" disabled>🛑 KILL ALL</button>
+        <button type="button" class="btn-kill-all mono" data-action="kill">🛑 KILL ALL</button>
         <div class="clock-box">
           <span class="clock-label">IST</span>
           <time class="clock-time mono" id="live-clock"></time>
@@ -89,8 +97,16 @@
     <div class="ticker-group">
       <span id="status" class="ticker-val mono" role="status">Checking bot reports…</span>
     </div>
-    <span class="ticker-label" id="control-scope">Standalone reports · Trading controls are available in the legacy paper arena</span>
+    <span class="ticker-label" id="control-scope">Standalone runners · Wallet, reset and replay open the paper arena</span>
   </div>
+  <p id="control-result" class="market-ticker-bar" role="status" hidden></p>
+  <dialog id="paper-dialog">
+    <h2>Paper arena</h2>
+    <p>Wallet, reset and replay apply to this separate paper session.</p>
+    <p id="paper-status" role="status"></p>
+    <a id="paper-link" target="_blank" rel="noopener" hidden>Open paper arena ↗</a>
+    <form method="dialog"><button class="btn-update-wallet">Close</button></form>
+  </dialog>
   <main aria-label="Standalone bot reports">
     <div id="bots" class="grid-bots layout-3x2">
       <div id="no-bots" class="no-bots-empty" hidden>No cards visible. Select bots in the Visible Bots menu.</div>
@@ -204,23 +220,137 @@
       return values.every(Number.isFinite) ? values.reduce((total, value) => total + value, 0) : null;
     }
 
-    function paperControls(bot) {
+    const controlResult = document.getElementById('control-result');
+    const paperDialog = document.getElementById('paper-dialog');
+    const paperLink = document.getElementById('paper-link');
+    const paperStatus = document.getElementById('paper-status');
+    const runnerLabels = { running: 'Runner on', stopped: 'Runner off', error: 'Runner error', unconfigured: 'No runner configured' };
+
+    async function post(path, data) {
+      const response = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+      });
+      if (!response.headers.get('Content-Type')?.includes('application/json')) {
+        throw new Error(`Request failed (HTTP ${response.status}).`);
+      }
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? `Request failed (HTTP ${response.status}).`);
+      return result;
+    }
+
+    async function control(action, bot = null) {
+      if (action === 'kill' && !window.confirm(`Force terminate ${bot?.name ?? 'all managed bot runners'}?`)) return false;
+      controlResult.hidden = false;
+      if (bot?.runner.status === 'unconfigured' || (!bot && ![...cards.values()].some(card => card.managed))) {
+        controlResult.textContent = 'No standalone runner configured. Add a runner command in the source manifest.';
+        return false;
+      }
+      try {
+        controlResult.textContent = `Sending ${action} request…`;
+        const result = await post('/api/runner', { action, bot_id: bot?.id ?? null });
+        const errors = Object.values(result.errors);
+        if (errors.length) throw new Error(errors.join(' · '));
+        controlResult.textContent = `${bot?.name ?? 'Managed runners'} · ${action} request completed`;
+        await refresh();
+        return true;
+      } catch (error) {
+        controlResult.textContent = error.message;
+        await refresh();
+        return false;
+      }
+    }
+
+    async function openPaper(anchor) {
+      paperLink.hidden = true;
+      paperStatus.textContent = 'Starting the paper arena…';
+      paperDialog.showModal();
+      try {
+        const result = await post('/api/paper', {});
+        const url = new URL(result.path, window.location.origin);
+        url.hash = anchor;
+        paperLink.href = url;
+        paperLink.hidden = false;
+        paperStatus.textContent = 'Paper arena ready.';
+      } catch (error) {
+        paperStatus.textContent = error.message;
+      }
+    }
+
+    for (const button of document.querySelectorAll('.controls-section [data-action]')) {
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { await control(button.dataset.action); }
+        finally { button.disabled = false; }
+      });
+    }
+    document.getElementById('paper-wallet').addEventListener('click', () => openPaper('common-wallet-input'));
+    document.getElementById('paper-reset').addEventListener('click', () => openPaper('btn-reset-bots'));
+    document.getElementById('paper-replay').addEventListener('click', () => openPaper('btn-mode-replay'));
+
+    function runnerControls(bot) {
       const actions = node('div', undefined, 'header-actions');
-      actions.title = 'Available in the legacy paper arena';
-      for (const [label, css] of [['🔄 RST', 'btn-bot-restart'], ['🛑 KILL', 'btn-bot-kill']]) {
+      for (const [label, css, action] of [['🔄 RST', 'btn-bot-restart', 'restart'], ['🛑 KILL', 'btn-bot-kill', 'kill']]) {
         const button = node('button', label, `${css} mono`);
         button.type = 'button';
-        button.disabled = true;
+        button.title = action === 'restart' ? 'Restart runner and keep its saved state' : 'Force terminate runner';
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try { await control(action, bot); }
+          finally { button.disabled = false; }
+        });
         actions.append(button);
       }
       const power = node('label', undefined, 'switch');
       const toggle = node('input');
       toggle.type = 'checkbox';
-      toggle.disabled = true;
-      toggle.setAttribute('aria-label', `Enable or disable ${bot.name} in the legacy paper arena`);
+      toggle.checked = bot.runner.status === 'running';
+      toggle.setAttribute('aria-label', `Enable or disable ${bot.name}`);
+      toggle.addEventListener('change', async () => {
+        const requested = toggle.checked;
+        toggle.disabled = true;
+        try {
+          if (!await control(requested ? 'start' : 'stop', bot)) toggle.checked = !requested;
+        } finally {
+          toggle.disabled = false;
+        }
+      });
       power.append(toggle, node('span', undefined, 'slider'));
       actions.append(power);
       return actions;
+    }
+
+    function tradePanels(bot, body, expanded) {
+      const currentTrade = node('section', undefined, 'trade-panel');
+      currentTrade.append(node('h3', 'Current trade', 'report-heading'));
+      if (bot.availability !== 'reported') {
+        currentTrade.append(node('p', 'Waiting for bot report', 'report-line'));
+      } else if (!bot.positions.length) {
+        currentTrade.append(node('p', 'No open trade reported', 'report-line'));
+      } else {
+        if (['stopped', 'error'].includes(bot.runner.status)) {
+          currentTrade.append(node('p', 'Last reported position · runner is off', 'report-line'));
+        }
+        recordList('position', bot.positions, expanded, currentTrade);
+      }
+      body.append(currentTrade);
+
+      const pending = bot.pending;
+      if (!pending || (typeof pending === 'object' && !Object.keys(pending).length)) return;
+      const candidate = node('section', undefined, 'trade-panel pending-panel');
+      candidate.append(node('h3', 'Trade the bot is trying to pick', 'report-heading'));
+      const records = Array.isArray(pending) ? pending : [pending];
+      for (const [index, record] of records.entries()) {
+        if (record && typeof record === 'object') {
+          candidate.append(node('p', recordLabel(record, record.reason ?? 'Bot-reported setup'), 'strike-pill mono'));
+          const raw = details(`pending-${index}`, 'Reported setup fields', expanded, 'record');
+          if (recordLabel(record, '') === '') raw.open = true;
+          raw.append(node('pre', JSON.stringify(record, null, 2)));
+          candidate.append(raw);
+        } else if (present(record)) {
+          candidate.append(node('p', display(record), 'report-line'));
+        }
+      }
+      body.append(candidate);
     }
 
     function renderCard(bot) {
@@ -237,9 +367,11 @@
       nameRow.append(node('h2', bot.name, 'bot-title'),
         node('span', availability[bot.availability], `bot-badge mono ${badge[bot.availability]}`));
       identity.append(nameRow);
-      heading.append(identity, paperControls(bot));
+      heading.append(identity, runnerControls(bot));
       const body = node('div', undefined, 'card-body');
       card.append(heading, body);
+      body.append(node('p', bot.runner.error ?? runnerLabels[bot.runner.status], 'report-line mono'));
+      tradePanels(bot, body, expanded);
       if (bot.availability === 'reported') {
         const hero = node('div', undefined, 'pnl-hero-row');
         hero.append(pnlBox('Active P/L', totalPnl(bot.positions, position => position.current_pnl ?? position.unrealized_pnl),
@@ -249,19 +381,14 @@
         body.append(hero, node('p', `Last bot report · ${time(bot.updated_at)}`, 'report-line mono'));
         const fields = metrics([['Session', bot.day], ['Bot status', bot.status], ['Cash', bot.cash], ['Equity', bot.equity]]);
         if (fields.children.length) body.append(fields);
-        if (present(bot.last_decision) || present(bot.pending)) {
+        if (present(bot.last_decision)) {
           const decision = bot.last_decision;
           const label = decision?.reason ?? (typeof decision === 'string' ? decision : 'Latest reported decision');
           const detail = details('decision', label, expanded, 'radar-box');
           detail.firstElementChild.className = 'radar-title';
-          detail.append(node('pre', JSON.stringify({ last_decision: decision, pending: bot.pending }, null, 2)));
+          detail.append(node('pre', JSON.stringify(decision, null, 2)));
           body.append(detail);
         }
-        const positions = node('section');
-        positions.append(node('h3', 'Reported positions', 'report-heading'));
-        if (bot.positions.length) recordList('position', bot.positions, expanded, positions);
-        else positions.append(node('p', 'No position reported', 'report-line'));
-        body.append(positions);
         const trades = details('trades', `Trade history · ${bot.trades.length}`, expanded, 'trades-history-drawer');
         trades.firstElementChild.className = 'drawer-toggle';
         recordList('trade', bot.trades, expanded, trades);
@@ -275,7 +402,7 @@
       if (current) current.element.replaceWith(card);
       else grid.append(card);
       body.scrollTop = scroll;
-      cards.set(bot.id, { element: card, signature });
+      cards.set(bot.id, { element: card, signature, managed: bot.runner.status !== 'unconfigured' });
     }
 
     function updateVisibility() {

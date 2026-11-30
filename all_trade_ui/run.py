@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Launch the read-only display or explicitly start the legacy paper arena."""
+"""Launch the standalone bot dashboard or the legacy paper arena."""
 
 import argparse
 import os
 from pathlib import Path
+import signal
 import sys
 import threading
 import webbrowser
@@ -22,10 +23,14 @@ def main():
     mode.add_argument('--legacy-arena', action='store_true', help='Start the old integrated paper arena')
     mode.add_argument('--review', action='store_true', help='Start a separate, paused legacy paper session')
     parser.add_argument('--sources', type=Path, help='JSON file mapping bot IDs to their state files')
+    parser.add_argument('--paper-port', type=int, help='Port for the separate paper arena (default: 8890)')
     args = parser.parse_args()
     legacy = args.legacy_arena or args.review
     if legacy and args.sources:
-        parser.error('--sources is only available in the read-only display')
+        parser.error('--sources is only available in the standalone dashboard')
+    paper_port = args.paper_port if args.paper_port is not None else (8891 if args.port == 8890 else 8890)
+    if not legacy and (not 1 <= paper_port <= 65535 or paper_port == args.port):
+        parser.error('--paper-port must be a valid port different from --port')
 
     try:
         sources = () if legacy else load_sources(args.sources)
@@ -42,7 +47,11 @@ def main():
 
             run_server(args.port, review=args.review)
         else:
-            run_observer(args.port, sources)
+            def stop_on_signal(*_):
+                raise KeyboardInterrupt
+
+            signal.signal(signal.SIGTERM, stop_on_signal)
+            run_observer(args.port, sources, paper_port)
     except OSError as exc:
         parser.exit(1, f'Live UI could not listen on port {args.port}: {exc.strerror}. Choose another port with --port.\n')
 

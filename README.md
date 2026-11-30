@@ -12,16 +12,27 @@ You can also double-click `Run_ALL_Trade_UI.command`. The viewer listens at
 [http://127.0.0.1:8888](http://127.0.0.1:8888). If a legacy session is still using
 that port, start the viewer on another port with `./all_trade_ui/start_ui.sh --port 8889`.
 
-The viewer uses the arena layout and IST clock. **Live** refreshes the reports
-immediately, and **Visible Bots** shows or hides cards in your browser. The
-wallet, replay, start/stop, reset, kill and bot power controls are available
-when you launch the separate paper arena with `--legacy-arena`. The viewer
-shows those controls disabled.
+**Current trade** shows the bot's reported open positions. A separate setup
+panel appears when a bot publishes a nonempty `pending` value. **Live** refreshes
+the reports immediately, and **Visible Bots** shows or hides cards.
+
+The card switch starts or terminates a configured standalone runner. **Start All**
+and **Stop All** apply to configured runners, and **Restart** restarts running
+runners with their existing state files. **Kill** force-terminates the selected
+runner. These controls manage only processes started by this dashboard instance.
+Use one launcher per bot so two processes do not share the same state file.
+
+**Set Wallet**, **Reset**, and **Replay** open a separate, initially paused
+paper arena. Install `requirements.txt` in the dashboard's Python environment
+to use it. It opens under `/paper/` on the dashboard URL, so both views work
+through the same SSH tunnel. The arena itself uses a loopback port that can
+be changed with `--paper-port` if needed. Historical replay requires the paper
+arena's Upstox setup.
 
 ## Bot state files
 
-Four standalone paper runners publish `practice_state.json` directly. Run the
-commands from `live-ui` in separate shells if you need to start those runners.
+Four standalone paper runners publish `practice_state.json` directly. The
+dashboard discovers these scripts at the listed sibling paths when it starts.
 Each runner uses its own configuration and requires its own normal Upstox setup.
 Winner 51 and 51.1 also require a current-session `nifty_membership.json`.
 Champion Omega refreshes that file in its own runner.
@@ -43,11 +54,20 @@ its existing state file with a source manifest. Its card shows the expected path
 For a manifest, keys are bot IDs and relative paths resolve from the manifest
 location. Use `practice_state` for the standalone runners' schema and `snapshot`
 for a bot that reports an array of positions. New IDs create additional cards.
+Set `command` to the runner's foreground command as an array of arguments, and
+set `cwd` to its working directory. The dashboard executes it directly. If you
+override a report path, supply the matching runner command as well to manage it.
 
 ```json
 {
   "chad_25": {"path": "/path/to/chad-live/practice_state.json", "format": "practice_state"},
-  "my_bot": {"name": "My Bot", "path": "/path/to/my-bot-state.json", "format": "snapshot"}
+  "my_bot": {
+    "name": "My Bot",
+    "path": "my-bot/state.json",
+    "format": "snapshot",
+    "cwd": "my-bot",
+    "command": ["python3", "my_bot.py", "run"]
+  }
 }
 ```
 
@@ -63,7 +83,7 @@ positions as reported snapshot data.
 <summary>Legacy integrated paper arena documentation</summary>
 
 The optional `--legacy-arena` mode runs the old simulated trading engine and
-its controls. It is separate from the default read-only viewer.
+its controls. It is separate from the standalone bot dashboard.
 
 ## Built-In Trading Bots
 

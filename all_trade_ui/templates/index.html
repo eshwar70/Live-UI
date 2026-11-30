@@ -215,7 +215,7 @@
             // Optimistic instant feedback
             walletInput.value = val;
 
-            fetch('/api/set_wallet', {
+            fetch('api/set_wallet', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ amount: val })
@@ -257,7 +257,7 @@
             document.getElementById('dropdown-status-label').textContent = `🤖 Active Bots (${onCount}/${total})`;
             syncBotsGrid(latestBotsMap);
 
-            fetch('/api/toggle_all_bots', {
+            fetch('api/toggle_all_bots', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: allBotsEnabled })
@@ -274,7 +274,7 @@
 
         // Restart / Reset All Bots to Fresh Daily State
         function resetAllBots() {
-            fetch('/api/reset_bots', {
+            fetch('api/reset_bots', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({})
@@ -301,7 +301,7 @@
             if (sw) sw.checked = isEnabled;
             syncBotsGrid(latestBotsMap);
 
-            fetch('/api/toggle_bot', {
+            fetch('api/toggle_bot', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ bot_id: botId, enabled: isEnabled })
@@ -324,7 +324,7 @@
             document.getElementById('token-status').textContent = 'Live Upstox Stream (ASAP)';
             lastReplayCompletedRunId = 0;
 
-            fetch('/api/stop_replay', { method: 'POST' })
+            fetch('api/stop_replay', { method: 'POST' })
             .then(r => r.json())
             .then(data => {
                 for (const id of Object.keys(openDrawers)) {
@@ -357,7 +357,7 @@
             document.getElementById('replay-dropdown-panel').style.display = 'none';
             lastReplayCompletedRunId = 0;
 
-            fetch('/api/start_replay', {
+            fetch('api/start_replay', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ from_date: fromDate, to_date: toDate })
@@ -389,7 +389,7 @@
 
         // Individual Bot Restart (Full reset of that bot + restart script)
         function resetBot(botId, botName) {
-            fetch('/api/reset_bot', {
+            fetch('api/reset_bot', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ bot_id: botId })
@@ -412,7 +412,7 @@
         // Individual Bot Kill Switch
         function killBot(botId, botName) {
             if (!confirm(`Force exit and square off active positions for ${botName}?`)) return;
-            fetch('/api/kill_bot', {
+            fetch('api/kill_bot', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ bot_id: botId })
@@ -427,7 +427,7 @@
         // Master Emergency Kill Switch
         function killAllBots() {
             if (!confirm("EMERGENCY KILL SWITCH: Force exit active positions across ALL bots immediately?")) return;
-            fetch('/api/kill_all', {
+            fetch('api/kill_all', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' }
             })
@@ -1067,7 +1067,7 @@
         // Server-Sent Events (SSE) Live Connection (instant push, poll only on fallback)
         let sseConnected = false;
         function connectSSE() {
-            const evtSource = new EventSource('/api/stream');
+            const evtSource = new EventSource('api/stream');
 
             evtSource.onopen = function() {
                 sseConnected = true;
@@ -1095,7 +1095,7 @@
 
         // Fallback state polling ONLY when SSE is disconnected
         function pollState() {
-            fetch('/api/state')
+            fetch('api/state')
                 .then(r => r.json())
                 .then(state => updateUI(state))
                 .catch(err => console.warn("Polling retry: ", err));
